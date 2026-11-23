@@ -317,8 +317,10 @@
   }
 
   const settings = stored('slate-preferences', { theme: 'Light', typewriter: false, compact: false });
+  if (settings.theme === 'Midnight') settings.theme = 'Dark';
   function applySettings() {
     document.body.dataset.theme = settings.theme.toLowerCase();
+    document.querySelectorAll('[data-command="toggle-theme"]').forEach(control => control.setAttribute('aria-pressed', String(settings.theme === 'Dark')));
     document.body.classList.toggle('typewriter', settings.typewriter);
     document.body.classList.toggle('compact-script', settings.compact);
     remember('slate-preferences', settings);
@@ -326,7 +328,7 @@
   applySettings();
   S.register('workspace', () => {
     const body = node('div');
-    const theme = select(['Light', 'Midnight'], settings.theme);
+    const theme = select(['Light', 'Dark'], settings.theme);
     const movement = input('Center the current paragraph', 'checkbox');
     movement.checked = settings.typewriter;
     const compact = input('Compact script spacing', 'checkbox');
@@ -338,6 +340,11 @@
     [theme, movement, compact].forEach(control => control.onchange = update);
     body.append(labeled('Appearance', theme), labeled('Typewriter mode', movement), labeled('Compact editing view', compact));
     S.dialog('Workspace settings', body);
+  });
+
+  S.register('toggle-theme', () => {
+    settings.theme = settings.theme === 'Dark' ? 'Light' : 'Dark';
+    applySettings();
   });
 
   S.register('backups', () => {

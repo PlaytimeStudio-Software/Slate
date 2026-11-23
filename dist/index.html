@@ -13,6 +13,7 @@
   <link rel="stylesheet" href="formats.css">
   <link rel="stylesheet" href="tools.css">
   <link rel="stylesheet" href="ribbon.css">
+  <link rel="stylesheet" href="dark.css">
 </head>
 <body>
 <header>
@@ -25,7 +26,10 @@
     <input id="title" aria-label="Screenplay title" value="The Last Light">
     <span id="saved">Saved on this device</span>
   </div>
-  <button class="quick-collaboration" data-command="collaboration">Collaboration</button>
+  <div class="quick-end">
+    <button class="quick-collaboration" data-command="collaboration">Collaboration</button>
+    <button class="quick-theme" data-command="toggle-theme" title="Dark mode" aria-label="Dark mode" aria-pressed="false"></button>
+  </div>
 </header>
 <div id="ribbon" class="ribbon"></div>
 <main>

@@ -44,6 +44,7 @@
     shortcuts: 'M3 7h18v10H3zM7 11h1M11 11h1M15 11h1M8 14h8',
     welcome: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z',
     about: 'M12 3a9 9 0 1 0 .01 0M12 11v6M12 7.5v.5',
+    dark: 'M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z',
     logo: 'M9 7h10l-4 10H5z'
   };
 
@@ -67,7 +68,7 @@
     ['View', [
       ['Views', [['Script', 'script', { view: 'script' }], ['Beat board', 'board', { view: 'board' }], ['Statistics', 'stats', { view: 'stats' }], ['Outline', 'outline', { command: 'outline' }]]],
       ['Panels', [['Navigator', 'navigator', { command: 'toggle-navigator' }], ['Notes', 'notes', { command: 'toggle-notes' }]]],
-      ['Window', [['Focus mode', 'focus', { id: 'focus', pressed: false }], ['Appearance', 'appearance', { command: 'workspace' }]]]
+      ['Window', [['Focus mode', 'focus', { id: 'focus', pressed: false }], ['Dark mode', 'dark', { command: 'toggle-theme', pressed: false }], ['Appearance', 'appearance', { command: 'workspace' }]]]
     ]],
     ['Format', [
       ['Elements', [['Custom elements', 'elements', { command: 'custom-elements' }]]],
@@ -178,6 +179,7 @@
   document.querySelector('.app-logo').append(icon('logo'));
   document.querySelector('#undo').append(icon('undo'));
   document.querySelector('#redo').append(icon('redo'));
+  document.querySelector('.quick-theme').append(icon('dark'));
 
   function stored(key, fallback) {
     try { return JSON.parse(localStorage.getItem(key)) ?? fallback; }

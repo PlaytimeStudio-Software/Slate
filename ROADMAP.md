@@ -18,7 +18,7 @@ Assumptions (change these and the order changes): ships as an installed desktop 
 | Import/export | FDX, Fountain, PDF text import, RTF, HTML, plain text, JSON backup, title page, templates | `formats.js` |
 | Production | Revision sets, track changes, scene numbers, scene/page locks, omit, tags, reports, CSV | `production.js` |
 | Story | Beat board, outline, structure view, beat flow, boneyard, scene reorder | `story.js` |
-| Tools | Find/replace, character rename + colors, dual dialogue flag, symbol insert, read aloud, sprint timer, themes (Light/Midnight), backups | `tools.js` |
+| Tools | Find/replace, character rename + colors, dual dialogue flag, symbol insert, read aloud, sprint timer, themes (Light/Dark), backups | `tools.js` |
 | Collaboration | Room codes, polling, three-way merge by block id, chat | `collaboration.js`, `index.js` (worker) |
 
 ## Gaps found in review
@@ -85,7 +85,7 @@ The window follows the arrangement screenwriters know from Final Draft, drawn in
 - **Inspector:** project notes and paragraph-anchored notes shown together, filterable; tools that benefit from staying open (find and replace, revisions) dock here instead of a modal.
 - **All tools:** stays as the single entry point to every command; add search-as-you-type ranking, shortcuts shown per command, and a Ctrl/Cmd+K binding.
 - **Page area:** autocomplete dropdown and page-break markers styled with the existing palette.
-- **Consistency:** new dialogs and panels reuse the existing classes (`tool-dialog`, `tool-row`, `slate-format-form`, `primary`, `add-note`) and the charcoal palette; finish the Midnight theme for every panel; use Slate's own feature names rather than Final Draft's trademarked terms.
+- **Consistency:** new dialogs and panels reuse the existing classes (`tool-dialog`, `tool-row`, `slate-format-form`, `primary`, `add-note`) and the charcoal palette; finish the Dark theme for every panel; use Slate's own feature names rather than Final Draft's trademarked terms.
 - Accessibility pass: full keyboard reach, contrast, screen reader labels.
 
 ### Phase 6: Story tools depth
