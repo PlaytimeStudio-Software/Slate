@@ -35,7 +35,7 @@ for (const file of await assetFiles(dist, true)) {
   const contentType = contentTypes[extension] ?? 'application/octet-stream';
   assets[url] = [contentType, (await readFile(file)).toString('base64')];
 }
-for (const required of ['index.html', 'ribbon.js', 'app.js', 'production.js', 'story.js', 'formats.js', 'tools.js', 'collaboration.js']) {
+for (const required of ['index.html', 'ribbon.js', 'app.js', 'production.js', 'story.js', 'formats.js', 'layout.js', 'tools.js', 'collaboration.js']) {
   if (!assets['/' + required]) throw new Error('Missing asset ' + required);
 }
 

@@ -27,7 +27,7 @@ button:disabled { opacity:.45; cursor:default; }
 .statistics-metrics .metric { min-width:0; margin:0; }
 #editor .shot { text-transform:uppercase; }
 #editor .outline-action { color:#50555b; font-style:italic; }
-.compact-script #editor p { line-height:1.3; min-height:1.3em; margin-bottom:.35rem; }
+.compact-script #editor p { margin-bottom:0; }
 .room-code { font:1rem ui-monospace,monospace; overflow-wrap:anywhere; padding:.6rem; background:#eff0f2; color:#33363b; border-radius:6px; user-select:all; }
 .room-status { color:#5c6169; margin:.6rem 0; }
 .room-chat { max-height:23vh; overflow:auto; border-block:1px solid #e0e2e4; margin:.65rem 0; }

@@ -70,4 +70,4 @@ GitHub Pages runs Slate's static editor, production tools, and file import/expor
 
 The published Sites version receives authenticated user IDs from its hosting gateway. On a different host, wire the Worker to that host's verified identity and access checks before enabling collaboration. The local development server uses a loopback-only development identity.
 
-Browser source is in `dist/`, backend source in `worker/`, and build scripts in `scripts/`. The bundled PDF.js files carry their license in `dist/vendor/pdfjs-LICENSE.txt`.
+Browser source is in `dist/`, backend source in `worker/`, and build scripts in `scripts/`. The bundled PDF.js files carry their license in `dist/vendor/pdfjs-LICENSE.txt`. The bundled Courier Prime font carries its license in `dist/vendor/fonts/courier-prime-LICENSE.txt`.

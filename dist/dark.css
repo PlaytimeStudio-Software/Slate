@@ -7,6 +7,7 @@
   --accent: #c3c7cc;
   --accent-soft: #383c41;
   --field: #161719;
+  --paper: #2b2e32;
   --surface: #2a2d31;
   --raised: #33373c;
   color-scheme: dark;
@@ -26,7 +27,7 @@
 [data-theme=dark] #search { background: var(--raised); border-color: var(--line); color: var(--ink); }
 [data-theme=dark] .scene.active { background: var(--accent-soft); border-color: #4a4f56; }
 [data-theme=dark] :is(#board, #stats) { background: #1b1d20; }
-[data-theme=dark] .paper { background: #2b2e32; color: #ecedee; box-shadow: 0 1px 3px #0008, 0 8px 24px #0006; }
+[data-theme=dark] .paper { color: #ecedee; box-shadow: 0 1px 3px #0008, 0 8px 24px #0006; }
 [data-theme=dark] #editor p:focus { background: #34383d; }
 [data-theme=dark] #editor .outline-action { color: #a9b0b8; }
 [data-theme=dark] #editor p[data-scene-number]:not([data-scene-number=""])::before { color: var(--muted); }

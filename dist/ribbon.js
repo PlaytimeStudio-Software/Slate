@@ -213,8 +213,8 @@
     function updateStatus() {
       const scene = S.scenes().filter(item => item.index <= S.current).at(-1);
       document.querySelector('#statusScene').textContent = scene ? 'Scene ' + scene.number + ' · ' + scene.title : 'No scene';
-      const pages = S.pagesForBlocks();
-      document.querySelector('#statusPage').textContent = 'Page ' + (pages[S.current] ?? '1') + ' of ' + new Set(pages).size;
+      const { pages, pageByBlock } = S.pagination();
+      document.querySelector('#statusPage').textContent = 'Page ' + (pageByBlock[S.current] ?? '1') + ' of ' + pages.length;
     }
 
     function shortcuts() {
@@ -302,13 +302,15 @@
     const zoom = document.querySelector('#zoom');
     zoom.addEventListener('input', () => document.querySelector('#zoomLabel').textContent = Math.round(zoom.value * 100) + '%');
 
-    let pending;
     const editor = document.querySelector('#editor');
     editor.addEventListener('focusin', updateStatus);
-    editor.addEventListener('input', () => {
-      clearTimeout(pending);
-      pending = setTimeout(updateStatus, 400);
-    });
+    S.onPaginate = updateStatus;
+    document.querySelector('#zoomFit').onclick = () => {
+      const canvas = document.querySelector('#canvas');
+      const paper = document.querySelector('#paper');
+      zoom.value = Math.max(0.5, Math.min(2, (canvas.clientWidth - 60) / paper.offsetWidth));
+      zoom.dispatchEvent(new Event('input'));
+    };
 
     applyPanels();
     updateStatus();

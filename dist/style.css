@@ -21,16 +21,13 @@ aside{background:#fcfcfd;padding:20px 18px;overflow:auto}
 .small-label{font-size:10px;letter-spacing:1.5px;font-weight:600}
 .workspace{min-width:0;display:flex;flex-direction:column;overflow:hidden}
 .canvas{overflow:auto;flex:1;padding:34px 30px 60px;background:#eeeff0}
-.paper{background:white;min-height:1056px;width: min(100%, 816px);margin:0 auto;padding:65px 10% 80px 13%;box-shadow:0 2px 9px #292c3010;position:relative;color:#222}
-.page-number{text-align:right;font:16px 'Courier New',monospace;margin-bottom:42px}
-#editor{font:16px/1.5 'Courier New',monospace;outline:none}
-#editor p{min-height:24px;margin:0 0 18px;outline:none;white-space:pre-wrap;overflow-wrap:break-word}
+.paper{background:var(--paper);width:8.5in;min-height:11in;box-sizing:border-box;margin:0 auto;padding:1in 1in 1in 1.5in;box-shadow:0 2px 9px #292c3010;position:relative;color:#222}
+#editor{font:12pt/12pt 'Courier Prime','Courier New',monospace;outline:none}
+#editor p{min-height:12pt;width:calc(var(--width,60)*1ch + .4ch);margin:0 0 calc(var(--space,1)*12pt) calc(var(--indent,0)*1ch);outline:none;white-space:pre-wrap;overflow-wrap:break-word}
 #editor p:focus{background:#f8f8f9}
-#editor .scene-heading{font-weight:bold;text-transform:uppercase;margin-top:26px}
-#editor .character{margin-left:38%;margin-bottom:0;text-transform:uppercase}
-#editor .dialogue{margin-left:20%;margin-right:17%;margin-bottom:18px}
-#editor .parenthetical{margin-left:30%;margin-right:22%;margin-bottom:0}
-#editor .transition{text-align:right;text-transform:uppercase}
+#editor .scene-heading{font-weight:bold;text-transform:uppercase}
+#editor .character{text-transform:uppercase}
+#editor .transition{text-transform:uppercase}
 .inspector{border-left:1px solid #dee0e2}
 .note-icon{color:#8b919a;font-size:20px}
 .note{background:#f5f1df;border:1px solid #ebe5cc;border-radius:7px;margin:23px 0 12px;padding:14px}

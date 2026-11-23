@@ -323,6 +323,7 @@
     document.querySelectorAll('[data-command="toggle-theme"]').forEach(control => control.setAttribute('aria-pressed', String(settings.theme === 'Dark')));
     document.body.classList.toggle('typewriter', settings.typewriter);
     document.body.classList.toggle('compact-script', settings.compact);
+    S.paginateEditor?.();
     remember('slate-preferences', settings);
   }
   applySettings();

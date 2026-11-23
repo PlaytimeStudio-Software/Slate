@@ -38,7 +38,7 @@ This agreement does not transfer ownership of the scripts, notes, outlines and o
 
 7. THIRD-PARTY COMPONENTS
 
-Slate includes components from other parties, including Electron, Chromium and PDF.js. Those components are licensed to you under their own terms, which are included with the software, and nothing in this agreement limits the rights those terms give you.
+Slate includes components from other parties, including Electron, Chromium, PDF.js and the Courier Prime font. Those components are licensed to you under their own terms, which are included with the software, and nothing in this agreement limits the rights those terms give you.
 
 Final Draft is a trademark of its owner. Slate reads and writes the FDX file format for compatibility and is not affiliated with, endorsed by or sponsored by that owner.
 

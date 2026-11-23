@@ -7,6 +7,7 @@ body {
   --accent: #3c3f44;
   --accent-soft: #e8e9eb;
   --field: #c9cbce;
+  --paper: #fff;
   display: flex;
   flex-direction: column;
   height: 100vh;
@@ -67,6 +68,7 @@ footer { display: flex; align-items: center; gap: 18px; height: 28px; min-height
 #statusScene { max-width: 34vw; overflow: hidden; text-overflow: ellipsis; }
 .status-space { flex: 1; }
 #zoom { width: 120px; accent-color: #4f545a; }
+#zoomFit { padding: 2px 8px; font-size: 12px; }
 #zoomLabel { width: 38px; text-align: right; font-variant-numeric: tabular-nums; }
 #sprintStatus { font-size: 12px; }
 

@@ -418,31 +418,44 @@
     return settings[type] || { indent: 0, width: 60, space: 1 };
   }
 
-  function wrapWords(value, width) {
+  function wrapRows(value, width) {
     const rows = [];
-    for (const raw of value.replace(/\t/g, '    ').split('\n')) {
+    let start = 0;
+    for (const raw of value.split('\n')) {
       let line = raw;
+      let offset = start;
       while (Array.from(line).length > width) {
         const characters = Array.from(line);
         const first = characters.slice(0, width + 1).join('');
         const space = first.lastIndexOf(' ');
         if (space > 0) {
-          rows.push(line.slice(0, space));
-          line = line.slice(space + 1).trimStart();
+          rows.push({ text: line.slice(0, space), start: offset });
+          const rest = line.slice(space + 1);
+          const trimmed = rest.trimStart();
+          offset += space + 1 + rest.length - trimmed.length;
+          line = trimmed;
         } else {
-          rows.push(characters.slice(0, width).join(''));
-          line = characters.slice(width).join('');
+          const head = characters.slice(0, width).join('');
+          rows.push({ text: head, start: offset });
+          offset += head.length;
+          line = line.slice(head.length);
         }
       }
-      rows.push(line);
+      rows.push({ text: line, start: offset });
+      start += raw.length + 1;
     }
     return rows;
+  }
+
+  function wrapWords(value, width) {
+    return wrapRows(value.replace(/\t/g, '    '), width).map((row) => row.text);
   }
 
   function paginate({ includeOutline = false } = {}) {
     const { blocks } = slate.state;
     const pages = [{ number: '1', used: 0, entries: [] }];
     const pageByBlock = [];
+    const breaks = [];
     let page = pages[0];
     let leadingCue;
     let ordinaryNumber = 1;
@@ -456,7 +469,8 @@
       }
       return value;
     };
-    const addPage = (lockedLabel) => {
+    const addPage = (lockedLabel, at = {}) => {
+      const fill = pageLines - page.used;
       if (!lockedLabel && hasLocks) lockedLabel = `${ordinaryNumber}${pageSuffix(suffixNumber++)}`;
       if (lockedLabel) {
         const explicitNumber = Number(lockedLabel.match(/^\d+/)?.[0]);
@@ -467,6 +481,7 @@
       } else ordinaryNumber += 1;
       page = { number: lockedLabel || String(ordinaryNumber), used: 0, entries: [] };
       pages.push(page);
+      if (at.index !== undefined) breaks.push({ offset: 0, more: false, contd: '', ...at, fill, number: page.number });
     };
     const add = (entry, space = 0) => {
       page.entries.push({ ...entry, line: page.used + 1 });
@@ -474,7 +489,7 @@
     };
     blocks.forEach(([type, rawText, style, id, metadata = {}], index) => {
       if (metadata.pageBreak) {
-        if (page.entries.length) addPage();
+        if (page.entries.length) addPage(undefined, { index });
         pageByBlock[index] = page.number;
         return;
       }
@@ -485,10 +500,14 @@
       }
       const settings = screenplaySettings(type, metadata);
       const display = ['Scene Heading', 'Character', 'Transition', 'Shot'].includes(type) || settings.uppercase ? printed.toUpperCase() : printed;
-      let lines = wrapWords(display, settings.width);
+      const shown = display.replace(/\t/g, '    ');
+      const rows = wrapRows(shown, settings.width);
+      const splittable = shown.length === rawText.length;
+      let taken = 0;
+      let lines = rows.map((row) => row.text);
       const lockedLabel = locks[id];
       if (lockedLabel && lockedLabel !== page.number) {
-        if (page.entries.length) addPage(lockedLabel);
+        if (page.entries.length) addPage(lockedLabel, { index });
         else page.number = lockedLabel;
       }
       const nextType = blocks[index + 1]?.[0];
@@ -497,7 +516,7 @@
       const previousType = page.entries.at(-1)?.type;
       const followsLead = ['Scene Heading', 'Character', 'Parenthetical'].includes(previousType);
       const room = pageLines - page.used;
-      if (page.entries.length && minimum > room && (!followsLead || room < 2)) addPage();
+      if (page.entries.length && minimum > room && (!followsLead || room < 2)) addPage(undefined, { index });
       pageByBlock[index] = page.number;
       const number = type === 'Scene Heading' ? (slate.productionSceneLabel ? slate.productionSceneLabel(index) : metadata.sceneNumber) : '';
       const entry = { index, type, settings, style, number, revision: slate.productionRevisionColor?.(index) };
@@ -506,14 +525,18 @@
         const isSpeech = type === 'Dialogue' && Boolean(leadingCue);
         const withheld = isSpeech ? 1 : 0;
         const fit = pageLines - page.used - withheld;
-        if (fit > 0) add({ ...entry, lines: lines.splice(0, fit) });
-        if (isSpeech && fit > 0) add({ type: 'Character', settings: screenplaySettings('Character'), lines: ['(MORE)'] });
-        addPage();
+        if (fit > 0) {
+          add({ ...entry, lines: lines.splice(0, fit) });
+          taken += fit;
+        }
+        const more = isSpeech && fit > 0;
+        if (more) add({ type: 'Character', settings: screenplaySettings('Character'), lines: ['(MORE)'] });
+        addPage(undefined, { index, offset: splittable ? rows[taken].start : 0, more, contd: isSpeech ? `${leadingCue} (CONT'D)` : '' });
         if (isSpeech) add({ type: 'Character', settings: screenplaySettings('Character'), lines: wrapWords(`${leadingCue} (CONT'D)`, 34) });
       }
       if (lines.length) add({ ...entry, lines }, settings.space);
     });
-    return { pages, pageByBlock };
+    return { pages, pageByBlock, breaks };
   }
 
   function makeTitlePage(project) {
@@ -579,7 +602,7 @@
     return documentRoot;
   }
 
-  const printableStyles = `.slate-print-document{color:#181818;font:12pt/12pt 'Courier New',monospace;background:#e7e8ea}.slate-print-page{position:relative;box-sizing:border-box;width:${letterInches}in;height:11in;margin:16px auto;padding:1in 1in 1in 1.5in;background:white;overflow:hidden}.slate-print-number{position:absolute;top:.53in;right:1in}.slate-print-line{position:absolute;left:1.5in;white-space:pre;margin:0}.slate-print-scene-label,.slate-print-revision-mark{position:absolute;left:-5ch}.slate-title-center{position:absolute;text-align:center;left:1in;right:1in;top:3.45in;white-space:pre-wrap}.slate-cover-title{text-decoration:underline;font-weight:bold;margin-bottom:28pt}.slate-title-details{position:absolute;left:1.5in;bottom:1in;white-space:pre-wrap}@page{size:letter;margin:0}@media print{.slate-print-page{margin:0;break-after:page}.slate-print-page:last-child{break-after:auto}.slate-print-document{background:white}}`;
+  const printableStyles = `.slate-print-document{color:#181818;font:12pt/12pt 'Courier Prime','Courier New',monospace;background:#e7e8ea}.slate-print-page{position:relative;box-sizing:border-box;width:${letterInches}in;height:11in;margin:16px auto;padding:1in 1in 1in 1.5in;background:white;overflow:hidden}.slate-print-number{position:absolute;top:.53in;right:1in}.slate-print-line{position:absolute;left:1.5in;white-space:pre;margin:0}.slate-print-scene-label,.slate-print-revision-mark{position:absolute;left:-5ch}.slate-title-center{position:absolute;text-align:center;left:1in;right:1in;top:3.45in;white-space:pre-wrap}.slate-cover-title{text-decoration:underline;font-weight:bold;margin-bottom:28pt}.slate-title-details{position:absolute;left:1.5in;bottom:1in;white-space:pre-wrap}@page{size:letter;margin:0}@media print{.slate-print-page{margin:0;break-after:page}.slate-print-page:last-child{break-after:auto}.slate-print-document{background:white}}`;
 
   function plainText() {
     const { pages } = paginate();
@@ -808,7 +831,7 @@
   for (const [name, command] of Object.entries({ 'title-page': openTitlePage, 'print-preview': openPrintPreview, export: openExport, import: openImport, templates: openTemplates })) {
     slate.register(name, command);
   }
-  slate.formats = { parseFdx, parseFountain, formatFdx, formatFountain, paginate, emptyProject };
+  slate.formats = { parseFdx, parseFountain, formatFdx, formatFountain, paginate, emptyProject, screenplaySettings, pageLines };
   slate.pageOf = (index) => paginate().pageByBlock[index] || '1';
   slate.pagesForBlocks = () => paginate().pageByBlock;
   slate.pageAnchors = () => {

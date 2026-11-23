@@ -157,6 +157,17 @@ function selectionOffsets(paragraph) {
   return { start, end: start + range.toString().length };
 }
 
+function textPosition(paragraph, offset) {
+  const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
+  let node = walker.nextNode();
+  let remaining = offset;
+  while (node && remaining > node.length && walker.nextNode()) {
+    remaining -= node.length;
+    node = walker.currentNode;
+  }
+  return [node, Math.min(remaining, node.length)];
+}
+
 function focusBlock(index, offset = null, highlight = 0) {
   const paragraph = editor.children[index];
   if (!paragraph) return;
@@ -164,10 +175,9 @@ function focusBlock(index, offset = null, highlight = 0) {
   const range = document.createRange();
   range.selectNodeContents(paragraph);
   range.collapse(false);
-  if (offset !== null && paragraph.firstChild?.nodeType === Node.TEXT_NODE) {
-    const length = paragraph.firstChild.length;
-    range.setStart(paragraph.firstChild, Math.min(offset, length));
-    range.setEnd(paragraph.firstChild, Math.min(offset + highlight, length));
+  if (offset !== null && paragraph.textContent) {
+    range.setStart(...textPosition(paragraph, offset));
+    range.setEnd(...textPosition(paragraph, offset + highlight));
   }
   const selection = getSelection();
   selection.removeAllRanges();
@@ -199,6 +209,7 @@ function decorate(paragraph, index) {
   if (type === 'Character' && /^#[0-9a-f]{6}$/i.test(state.characterColors?.[speaker] ?? '')) {
     paragraph.style.backgroundColor = state.characterColors[speaker] + '33';
   }
+  Slate.layoutDecorate?.(paragraph, index);
   Slate.productionDecorate?.(paragraph, index);
   Slate.storyDecorate?.(paragraph, index);
 }
@@ -226,11 +237,13 @@ function inferType(type, text) {
 function paragraphEdit(paragraph, index) {
   const block = state.blocks[index];
   const before = block[1];
+  Slate.clearBreaks?.(paragraph);
   block[1] = paragraph.innerText.replace(/\n$/, '');
   Slate.productionOnEdit?.(index, before, block[1]);
   decorate(paragraph, index);
   if (block[0] === 'Scene Heading') renderScenes();
   save();
+  Slate.paginateSoon?.();
 }
 
 function handleParagraphKey(event, paragraph, index) {
@@ -298,12 +311,16 @@ function renderEditor() {
       highlightScene();
       if (document.body.classList.contains('typewriter')) paragraph.scrollIntoView({ block: 'center' });
     });
-    paragraph.addEventListener('beforeinput', () => checkpoint());
+    paragraph.addEventListener('beforeinput', event => {
+      checkpoint();
+      if (!event.isComposing) Slate.clearBreaks?.(paragraph);
+    });
     paragraph.addEventListener('input', () => paragraphEdit(paragraph, index));
     paragraph.addEventListener('keydown', event => handleParagraphKey(event, paragraph, index));
     fragment.append(paragraph);
   });
   editor.replaceChildren(fragment);
+  Slate.paginateEditor?.();
 }
 
 function renderScenes() {
@@ -323,7 +340,7 @@ function renderScenes() {
     const title = document.createElement('strong');
     const sub = document.createElement('small');
     title.textContent = scene.title;
-    sub.textContent = Slate.productionOmitted?.(scene.index) ? 'Omitted scene' : 'Scene ' + scene.number;
+    sub.textContent = (Slate.productionOmitted?.(scene.index) ? 'Omitted scene' : 'Scene ' + scene.number) + (Slate.sceneLength?.(scene) ?? '');
     labels.append(title, sub);
     button.append(number, labels);
     button.onclick = () => goto(scene.index);
@@ -421,7 +438,7 @@ function setView(next) {
 window.Slate = {
   get state() { return state; },
   get current() { return current; },
-  commit, replace, render, setView, goto, toast, download, dialog, scenes, uid, wordCount, characterName,
+  commit, replace, render, renderScenes, setView, goto, toast, download, dialog, scenes, uid, wordCount, characterName,
   paragraphId: index => state.blocks[index]?.[3],
   getSelectionText: () => selectedText,
   register: (name, callback) => commands.set(name, callback),

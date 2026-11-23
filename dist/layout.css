@@ -1,0 +1,14 @@
+#editor { padding-bottom: calc(var(--tail, 0) * 12pt); }
+.compact-script #editor { padding-bottom: 0; }
+#editor p.forced-break { min-height: 0; margin-bottom: 0; }
+.page-split { display: block; width: 8.5in; margin: calc(min(var(--fill), 0) * 12pt) 0 0 calc(var(--indent, 0) * -1ch - 1.5in); background: var(--paper); font-weight: normal; font-style: normal; text-transform: none; text-align: left; line-height: 0; user-select: none; cursor: default; }
+.page-split i { display: inline-block; box-sizing: border-box; width: 100%; vertical-align: top; line-height: 12pt; font-style: normal; }
+.page-more, .page-contd { height: 12pt; padding-left: calc(1.5in + 22ch); }
+.page-more::before { content: '(MORE)'; }
+.page-contd::before { content: attr(data-text); }
+.page-fill { height: calc(max(var(--fill), 0) * 12pt); }
+.page-foot { height: 1in; }
+.page-gap { height: .3in; background: var(--field); box-shadow: inset 0 7px 6px -6px #0003, inset 0 -7px 6px -6px #0003; }
+.page-head { position: relative; height: 1in; }
+.page-head::after { content: attr(data-number) '.'; position: absolute; top: .5in; right: 1in; }
+@media print { .page-split { display: none; } }

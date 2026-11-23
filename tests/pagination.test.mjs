@@ -30,3 +30,16 @@ test('pagination matches the golden file', () => {
 test('no page runs past 54 lines', () => {
   for (const count of render().matchAll(/\((\d+) lines\)/g)) assert.ok(Number(count[1]) <= 54);
 });
+
+test('page breaks report where a split speech continues', () => {
+  const slate = loadFormats();
+  slate.state = slate.formats.parseFountain(fixture('long.fountain'), slate.formats.emptyProject('Imported'));
+  const { pages, breaks } = slate.formats.paginate();
+  assert.equal(breaks.length, pages.length - 1);
+  const split = breaks.find((item) => item.more);
+  assert.equal(split.contd, "TOM (CONT'D)");
+  const page = pages.find((candidate) => candidate.number === split.number);
+  const continued = page.entries.find((entry) => entry.index === split.index);
+  assert.ok(slate.state.blocks[split.index][1].slice(split.offset).startsWith(continued.lines[0]));
+  for (const item of breaks) assert.equal(item.fill, 54 - pages[pages.findIndex((candidate) => candidate.number === item.number) - 1].used);
+});

@@ -7,12 +7,14 @@
   <meta name="slate-collaboration" content="enabled">
   <title>Slate — Screenwriting Studio</title>
   <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="fonts.css">
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="production.css">
   <link rel="stylesheet" href="story.css">
   <link rel="stylesheet" href="formats.css">
   <link rel="stylesheet" href="tools.css">
   <link rel="stylesheet" href="ribbon.css">
+  <link rel="stylesheet" href="layout.css">
   <link rel="stylesheet" href="dark.css">
 </head>
 <body>
@@ -45,7 +47,7 @@
   </aside>
   <section class="workspace">
     <div class="canvas" id="canvas">
-      <div class="paper" id="paper"><div class="page-number">1.</div><div id="editor" aria-label="Screenplay editor" spellcheck="true"></div></div>
+      <div class="paper" id="paper"><div id="editor" aria-label="Screenplay editor" spellcheck="true"></div></div>
     </div>
     <div id="board" hidden>
       <div class="view-heading"><h1>Beat board</h1><button id="addBeat" class="primary">Add beat</button></div>
@@ -70,6 +72,7 @@
   <span id="currentElement">Scene Heading</span>
   <input id="zoom" type="range" min="0.5" max="2" step="0.05" value="1" aria-label="Zoom">
   <span id="zoomLabel">100%</span>
+  <button id="zoomFit" title="Fit the page to the window width">Fit width</button>
 </footer>
 <div id="toast" role="status"></div>
 <input id="file" type="file" accept=".fdx,.fountain,.txt,.json,.pdf" hidden>
@@ -80,6 +83,7 @@
 <script src="production.js"></script>
 <script src="story.js"></script>
 <script src="formats.js"></script>
+<script src="layout.js"></script>
 <script src="tools.js"></script>
 <script src="collaboration.js"></script>
 </body>

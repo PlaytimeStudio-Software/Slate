@@ -47,12 +47,12 @@ Assumptions (change these and the order changes): ships as an installed desktop 
 - Confirm `npm start` and `npm run check` pass; add a CI workflow that runs `check`.
 - Add a test runner (`node --test`) with fixtures: FDX, Fountain, and a pagination golden file.
 
-### Phase 1: The page (the core Final Draft feel)
-- One layout spec, in inches, used by both editor and print: Scene Heading/Action 1.5"–7.5", Character 3.7", Dialogue 2.5"–6.0", Parenthetical 3.1"–5.6", Transition right-aligned to 7.5", 12pt Courier, 6 lines per inch, 54–55 lines per page.
-- Bundle a Courier screenplay font (Courier Prime, OFL) so line breaks match across machines.
-- Live pagination in the editor: reuse `paginate()` from `formats.js` to draw page breaks, page numbers, and MORE/CONT'D between pages while typing. Paginate incrementally from the edited block forward.
-- Page count and "page X of Y" in the footer; scene length in eighths in the navigator.
-- Zoom as a continuous control with fit-width.
+### Phase 1: The page (done)
+- One layout spec used by both editor and print: the column table in `formats.js` (`screenplaySettings`), at 10 characters and 6 lines per inch on a US Letter page with 54 lines. Action runs 1.5"–7.5", Character starts at 3.7", Dialogue at 2.5", Parenthetical at 3.1", Transition ends at 7.5".
+- Courier Prime (OFL) is bundled so line breaks match on every machine.
+- The editor shows real pages while typing: page gaps, page numbers, (MORE) and (CONT'D), drawn from the same `paginate()` the print preview uses.
+- Page X of Y in the status bar, scene length in eighths in the Navigator, and a zoom slider with fit-width.
+- Left for later: pagination reruns over the whole script on each edit (make it incremental with the editor engine in phase 3); elements that do not print, such as outline cues, still take space on screen, so a page containing them is taller than a sheet.
 
 ### Phase 2: Typing behavior
 - Final Draft Tab/Enter matrix per element, with the Enter-on-empty-line element picker.
