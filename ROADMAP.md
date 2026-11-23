@@ -2,7 +2,7 @@
 
 ## Context
 
-Slate is a desktop screenplay editor (vanilla JS in an Electron shell, ~3,000 lines) with a Cloudflare Worker / local Node backend for shared sessions. The goal is a tool that does what Final Draft does and produces the same industry-standard pages, inside Slate's existing interface. The current HTML/CSS layout is the GUI and is kept; it does not imitate Final Draft's window.
+Slate is a desktop screenplay editor (vanilla JS in an Electron shell, ~3,000 lines) with a Cloudflare Worker / local Node backend for shared sessions. The goal is a tool that does what Final Draft does and produces the same industry-standard pages, in a window arranged the way Final Draft users expect (ribbon, page on a grey field, status bar) but drawn in Slate's own modern style.
 
 The code review shows Slate is wide but shallow. Almost every Final Draft feature has an entry in the "All tools" palette (revisions, scene numbers, locked pages, tags, reports, beat board, FDX/Fountain/PDF import, title page, templates, collaboration). What is missing is the core that makes Final Draft feel like Final Draft: a paginated page you type on, exact industry formatting, smart Tab/Enter, SmartType autocomplete, inline text styling, and real file handling. The roadmap fixes the core first, then deepens the features that already exist.
 
@@ -78,16 +78,14 @@ Assumptions (change these and the order changes): ships as an installed desktop 
 - A4 page size; template formats (TV half-hour, one-hour, multicam, stage play) with their own element margins.
 
 ### Phase 5: Look and feel
-The current `index.html` and CSS files are the GUI. The layout stays as it is: header (brand, title, Import/Export), tab row (Script / Beat board / Statistics, plus New, Focus mode, All tools), Navigator on the left, toolbar and page in the middle, Script notes on the right, footer status line. No menu bar, ruler, or redesign. New features are fitted into those existing regions.
+The window follows the arrangement screenwriters know from Final Draft, drawn in Slate's own flat style, palette and icons: a quick-access row (logo, undo, redo, title, collaboration), a tabbed ribbon (Home, File, Edit, View, Format, Insert, Document, Tools, Production, Help), the page on a grey field with the Navigator and Script notes as panels that can be hidden, a status bar (scene, page, counts, element, zoom), and a welcome window at launch. This shell is in place (`dist/ribbon.js`, `dist/ribbon.css`). Remaining work:
 
-- **Toolbar:** add the missing inline-style and alignment buttons, dual dialogue, and a continuous zoom next to the existing controls.
-- **Footer:** page X of Y and current scene beside the existing word/scene counts and element name.
+- **Ribbon:** inline-style, alignment and clipboard controls once the editor supports them; a recent-scripts list in the welcome window once there is a document library.
 - **Navigator:** the "Scenes" subtab row gains Characters and Tags; scene rows gain page number, length, and color.
 - **Inspector:** project notes and paragraph-anchored notes shown together, filterable; tools that benefit from staying open (find and replace, revisions) dock here instead of a modal.
 - **All tools:** stays as the single entry point to every command; add search-as-you-type ranking, shortcuts shown per command, and a Ctrl/Cmd+K binding.
 - **Page area:** autocomplete dropdown and page-break markers styled with the existing palette.
 - **Consistency:** new dialogs and panels reuse the existing classes (`tool-dialog`, `tool-row`, `slate-format-form`, `primary`, `add-note`) and the green palette; finish the Midnight theme for every panel; use Slate's own feature names rather than Final Draft's trademarked terms.
-- **Cleanup:** remove unused rules left in `style.css` (`.studio`, `.avatar`, `.project-note`, `.writing-tip`, `.note-intro`); fix the narrow-width breakpoints that hide the Navigator and workspace actions with no way to reach them.
 - Accessibility pass: full keyboard reach, contrast, screen reader labels.
 
 ### Phase 6: Story tools depth

@@ -411,7 +411,6 @@ function render() {
 function setView(next) {
   view = next;
   $('#canvas').hidden = next !== 'script';
-  $('.toolbar').hidden = next !== 'script';
   $('#board').hidden = next !== 'board';
   $('#stats').hidden = next !== 'stats';
   document.querySelectorAll('[data-view]').forEach(button => button.classList.toggle('active', button.dataset.view === next));
@@ -455,10 +454,9 @@ $('#addScene').onclick = () => {
 };
 $('#focus').onclick = () => {
   const on = document.body.classList.toggle('focus');
-  $('#focus').textContent = on ? 'Exit focus mode' : 'Focus mode';
   $('#focus').setAttribute('aria-pressed', String(on));
 };
-$('#zoom').onchange = event => $('#paper').style.zoom = event.target.value;
+$('#zoom').oninput = event => $('#paper').style.zoom = event.target.value;
 $('#undo').onclick = () => historyMove(past, future);
 $('#redo').onclick = () => historyMove(future, past);
 for (const name of ['bold', 'italic', 'underline']) {
