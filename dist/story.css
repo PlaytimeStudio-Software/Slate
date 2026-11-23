@@ -10,7 +10,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
-  border-bottom: 1px solid #dce4de;
+  border-bottom: 1px solid #dee0e2;
   margin: 0 0 21px;
 }
 
@@ -21,8 +21,8 @@
 }
 
 .story-tabs button[aria-pressed="true"] {
-  border-color: #3f725b;
-  color: #245c48;
+  border-color: #52575f;
+  color: #3c3f44;
   font-weight: 650;
 }
 
@@ -50,7 +50,7 @@
 }
 
 .story-drop {
-  outline: 2px solid #397056;
+  outline: 2px solid #4f545a;
   outline-offset: 2px;
 }
 
@@ -71,9 +71,9 @@
 .story-beat-tags span,
 .story-flow button,
 .story-structure-beats button {
-  background: #edf3ef;
-  color: #285541;
-  border: 1px solid #dce8e0;
+  background: #eff0f1;
+  color: #3a3e43;
+  border: 1px solid #e0e2e4;
   padding: 4px 7px;
   border-radius: 4px;
   font-size: 12px;
@@ -112,16 +112,16 @@
 .story-outline-beat {
   text-align: left;
   padding: 3px 0;
-  color: #285541;
+  color: #3a3e43;
 }
 
 .story-card-actions {
-  border-top: 1px solid #e8ece8;
+  border-top: 1px solid #e9eaeb;
   padding-top: 9px;
 }
 
 .story-card-actions button:first-child {
-  color: #285541;
+  color: #3a3e43;
 }
 
 .story-order button:disabled {
@@ -131,13 +131,13 @@
 
 .story-muted,
 .story-quiet {
-  color: #597065;
+  color: #5d636c;
 }
 
 .story-empty {
   margin: 0;
   background: #fff;
-  border: 1px dashed #d8e3db;
+  border: 1px dashed #dbdde0;
   border-radius: 8px;
   padding: 22px;
 }
@@ -150,7 +150,7 @@
 }
 
 .story-panel {
-  border: 1px solid #dce4df;
+  border: 1px solid #dee0e2;
   background: #fff;
   padding: 18px;
   border-radius: 7px;
@@ -158,7 +158,7 @@
 
 .story-outline-group {
   padding: 12px 0 3px;
-  border-top: 1px solid #e7ede9;
+  border-top: 1px solid #e9eaeb;
   margin-top: 11px;
 }
 
@@ -180,7 +180,7 @@
   gap: 11px;
   align-items: center;
   padding: 11px 0;
-  border-top: 1px solid #e7ede9;
+  border-top: 1px solid #e9eaeb;
 }
 
 .story-outline-item:first-of-type,
@@ -200,20 +200,20 @@
   align-items: center;
   font-size: 12px;
   gap: 4px;
-  color: #597065;
+  color: #5d636c;
 }
 
 .story-timeline {
   margin: 20px 0;
   padding: 15px 12px 8px;
-  background: #edf3ef;
+  background: #eff0f1;
   border-radius: 5px;
 }
 
 .story-timeline-track {
   position: relative;
   height: 27px;
-  border-bottom: 2px solid #84a291;
+  border-bottom: 2px solid #8b929b;
 }
 
 .story-structure-marker,
@@ -227,7 +227,7 @@
 .story-structure-marker {
   width: 8px;
   height: 27px;
-  background: #285541;
+  background: #3a3e43;
   border-radius: 2px;
 }
 
@@ -242,7 +242,7 @@
   display: flex;
   justify-content: space-between;
   margin-top: 6px;
-  color: #597065;
+  color: #5d636c;
   font-size: 12px;
 }
 
@@ -270,8 +270,8 @@
 }
 
 .story-flow-node {
-  background: #f3f6f3;
-  border: 1px solid #dce8e0;
+  background: #f4f4f5;
+  border: 1px solid #e0e2e4;
   border-left: 3px solid var(--beat-color);
   text-align: left;
   overflow-wrap: anywhere;
@@ -280,7 +280,7 @@
 .story-flow-connection {
   flex: 0 0 31px;
   height: 2px;
-  background: #84a291;
+  background: #8b929b;
   position: relative;
 }
 
@@ -288,7 +288,7 @@
   content: "";
   position: absolute;
   border: 4px solid transparent;
-  border-left-color: #84a291;
+  border-left-color: #8b929b;
   right: -4px;
   top: -3px;
 }
@@ -300,7 +300,7 @@
 }
 
 .story-form .primary {
-  background: #245c48;
+  background: #3c3f44;
   color: white;
 }
 
@@ -319,10 +319,10 @@
 .story-field select,
 .story-field textarea {
   width: 100%;
-  border: 1px solid #cbd9d0;
+  border: 1px solid #cfd1d5;
   border-radius: 5px;
   padding: 8px;
-  color: #26332f;
+  color: #292c30;
   background: white;
 }
 
@@ -341,7 +341,7 @@
   gap: 5px;
   max-height: 140px;
   overflow: auto;
-  border: 1px solid #cbd9d0;
+  border: 1px solid #cfd1d5;
   border-radius: 5px;
   margin: 0;
 }
@@ -354,11 +354,11 @@
 #editor [data-story-outline]::before {
   display: block;
   content: "Outline · " attr(data-story-outline);
-  color: #426852;
-  background: #eaf3ed;
+  color: #4f545b;
+  background: #edeef0;
   font: 13px/1.6 'Segoe UI', sans-serif;
   text-transform: none;
-  border-left: 2px solid #81a48f;
+  border-left: 2px solid #8b919a;
   padding: 3px 8px;
   margin-bottom: 8px;
   pointer-events: none;

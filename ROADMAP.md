@@ -85,7 +85,7 @@ The window follows the arrangement screenwriters know from Final Draft, drawn in
 - **Inspector:** project notes and paragraph-anchored notes shown together, filterable; tools that benefit from staying open (find and replace, revisions) dock here instead of a modal.
 - **All tools:** stays as the single entry point to every command; add search-as-you-type ranking, shortcuts shown per command, and a Ctrl/Cmd+K binding.
 - **Page area:** autocomplete dropdown and page-break markers styled with the existing palette.
-- **Consistency:** new dialogs and panels reuse the existing classes (`tool-dialog`, `tool-row`, `slate-format-form`, `primary`, `add-note`) and the green palette; finish the Midnight theme for every panel; use Slate's own feature names rather than Final Draft's trademarked terms.
+- **Consistency:** new dialogs and panels reuse the existing classes (`tool-dialog`, `tool-row`, `slate-format-form`, `primary`, `add-note`) and the charcoal palette; finish the Midnight theme for every panel; use Slate's own feature names rather than Final Draft's trademarked terms.
 - Accessibility pass: full keyboard reach, contrast, screen reader labels.
 
 ### Phase 6: Story tools depth

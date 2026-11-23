@@ -1,12 +1,12 @@
 body {
-  --chrome: #fbfcfb;
-  --chrome-soft: #f1f4f2;
-  --line: #dde3df;
-  --ink: #26332f;
-  --muted: #71807a;
-  --accent: #245c48;
-  --accent-soft: #e4efe9;
-  --field: #c9cecb;
+  --chrome: #fbfbfc;
+  --chrome-soft: #f2f2f3;
+  --line: #dee0e2;
+  --ink: #292c30;
+  --muted: #717780;
+  --accent: #3c3f44;
+  --accent-soft: #e8e9eb;
+  --field: #c9cbce;
   display: flex;
   flex-direction: column;
   height: 100vh;
@@ -14,14 +14,14 @@ body {
   font-size: 13px;
 }
 [data-theme=midnight] {
-  --chrome: #202c26;
-  --chrome-soft: #26342d;
-  --line: #36453b;
-  --ink: #e0ede5;
-  --muted: #9db3a6;
-  --accent: #9fd8bc;
-  --accent-soft: #2f4539;
-  --field: #141b17;
+  --chrome: #232629;
+  --chrome-soft: #2a2c30;
+  --line: #393d42;
+  --ink: #e5e6e8;
+  --muted: #a2a7ae;
+  --accent: #b7bbc0;
+  --accent-soft: #36393e;
+  --field: #161719;
 }
 
 header {
@@ -37,7 +37,7 @@ header {
 .quick { display: flex; align-items: center; gap: 2px; }
 .quick button { padding: 6px; display: grid; }
 .quick svg, .ribbon svg, .welcome svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-.app-logo { display: grid; place-items: center; width: 28px; height: 28px; margin-right: 8px; border-radius: 8px; background: #245c48; color: #fff; }
+.app-logo { display: grid; place-items: center; width: 28px; height: 28px; margin-right: 8px; border-radius: 8px; background: #3c3f44; color: #fff; }
 .app-logo svg { width: 20px; height: 20px; fill: currentColor; stroke: none; }
 .document { display: flex; align-items: baseline; gap: 12px; }
 .document input { width: 260px; border: 0; border-radius: 6px; padding: 5px 8px; background: transparent; color: var(--ink); font-weight: 600; font-size: 14px; text-align: center; }
@@ -77,32 +77,32 @@ main { display: grid; grid-template-columns: 250px minmax(0, 1fr) 265px; flex: 1
 footer { display: flex; align-items: center; gap: 18px; height: 28px; min-height: 28px; padding: 0 12px; background: var(--chrome); border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; white-space: nowrap; }
 #statusScene { max-width: 34vw; overflow: hidden; text-overflow: ellipsis; }
 .status-space { flex: 1; }
-#zoom { width: 120px; accent-color: #2f7a5f; }
+#zoom { width: 120px; accent-color: #4f545a; }
 #zoomLabel { width: 38px; text-align: right; font-variant-numeric: tabular-nums; }
 #sprintStatus { font-size: 12px; }
 
-.welcome { display: grid; grid-template-columns: 1.5fr 1fr; width: min(680px, calc(100vw - 28px)); padding: 0; border: 0; border-radius: 14px; overflow: hidden; color: #26332f; }
+.welcome { display: grid; grid-template-columns: 1.5fr 1fr; width: min(680px, calc(100vw - 28px)); padding: 0; border: 0; border-radius: 14px; overflow: hidden; color: #292c30; }
 .welcome:not([open]) { display: none; }
 .welcome-intro { display: grid; justify-items: center; align-content: center; gap: 4px; padding: 36px 28px 20px; background: #fff; }
 .welcome-logo { width: 72px; height: 72px; margin: 0 0 10px; border-radius: 20px; }
 .welcome-logo svg { width: 52px; height: 52px; }
 .welcome h2 { margin: 0; font: 400 28px Georgia, serif; }
-.welcome p { margin: 0; color: #71807a; }
+.welcome p { margin: 0; color: #717780; }
 .welcome-actions { display: flex; gap: 8px; margin: 26px 0 22px; }
-.welcome .welcome-action { display: grid; justify-items: center; gap: 8px; width: 112px; margin: 0; padding: 14px 6px; background: transparent; border: 1px solid #dde3df; border-radius: 10px; text-align: center; font-weight: 600; }
-.welcome .welcome-action:hover { background: #e4efe9; border-color: #b9d2c5; }
-.welcome-action svg { width: 28px; height: 28px; color: #245c48; }
-.welcome-launch { display: flex; align-items: center; gap: 8px; color: #71807a; font-size: 12px; }
-.welcome-recent { display: flex; flex-direction: column; gap: 10px; padding: 28px 22px 20px; background: #f1f4f2; }
-.welcome h3 { margin: 0; color: #71807a; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
-.welcome .welcome-draft { display: grid; gap: 4px; margin: 0; padding: 14px; background: #fff; border: 1px solid #dde3df; border-radius: 10px; }
-.welcome .welcome-draft:hover { border-color: #245c48; background: #fff; }
-.welcome-draft span { color: #71807a; font-size: 12px; }
-.welcome .primary { margin-top: auto; text-align: center; background: #245c48; color: #fff; }
-.welcome .primary:hover { background: #174331; }
+.welcome .welcome-action { display: grid; justify-items: center; gap: 8px; width: 112px; margin: 0; padding: 14px 6px; background: transparent; border: 1px solid #dee0e2; border-radius: 10px; text-align: center; font-weight: 600; }
+.welcome .welcome-action:hover { background: #e8e9eb; border-color: #c1c5ca; }
+.welcome-action svg { width: 28px; height: 28px; color: #3c3f44; }
+.welcome-launch { display: flex; align-items: center; gap: 8px; color: #717780; font-size: 12px; }
+.welcome-recent { display: flex; flex-direction: column; gap: 10px; padding: 28px 22px 20px; background: #f2f2f3; }
+.welcome h3 { margin: 0; color: #717780; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.welcome .welcome-draft { display: grid; gap: 4px; margin: 0; padding: 14px; background: #fff; border: 1px solid #dee0e2; border-radius: 10px; }
+.welcome .welcome-draft:hover { border-color: #3c3f44; background: #fff; }
+.welcome-draft span { color: #717780; font-size: 12px; }
+.welcome .primary { margin-top: auto; text-align: center; background: #3c3f44; color: #fff; }
+.welcome .primary:hover { background: #2a2c30; }
 
 .shortcut-list { display: grid; grid-template-columns: auto 1fr; gap: 10px 18px; align-items: center; }
-.shortcut-list kbd { padding: 3px 8px; border: 1px solid #cddbd3; border-radius: 6px; background: #f1f4f2; font: 12px ui-monospace, monospace; white-space: nowrap; }
+.shortcut-list kbd { padding: 3px 8px; border: 1px solid #d1d3d7; border-radius: 6px; background: #f2f2f3; font: 12px ui-monospace, monospace; white-space: nowrap; }
 
 @media (max-width: 720px) {
   .tool-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

@@ -5,7 +5,7 @@
 }
 
 .production-panel {
-  color: #26332f;
+  color: #292c30;
   font-size: 14px;
 }
 
@@ -18,13 +18,13 @@
   width: auto;
   white-space: nowrap;
   margin: 0;
-  background: #e9f0eb;
-  color: #224838;
+  background: #ebecee;
+  color: #313439;
   padding: 8px 11px;
 }
 
 .production-panel .production-button:hover {
-  background: #d9e9df;
+  background: #dfe1e3;
 }
 
 .production-actions {
@@ -44,11 +44,11 @@
 
 .production-panel :is(input, select, textarea) {
   min-height: 35px;
-  border: 1px solid #cbd9ce;
+  border: 1px solid #cfd1d5;
   border-radius: 5px;
   padding: 6px 8px;
   background: #fff;
-  color: #26332f;
+  color: #292c30;
   font-weight: 400;
 }
 
@@ -62,13 +62,13 @@
 }
 
 .production-section {
-  border-top: 1px solid #dbe4dd;
+  border-top: 1px solid #dddfe2;
   margin: 18px 0 0;
   padding: 16px 0 0;
 }
 
 .production-hint {
-  color: #50665a;
+  color: #555a61;
   margin: 10px 0;
 }
 
@@ -80,7 +80,7 @@
   width: 100%;
   overflow: auto;
   max-height: 40vh;
-  border: 1px solid #dce5de;
+  border: 1px solid #dee0e3;
   border-radius: 6px;
   margin: 8px 0;
 }
@@ -94,7 +94,7 @@
 .production-table-wrap th,
 .production-table-wrap td {
   padding: 8px 10px;
-  border-bottom: 1px solid #e4ebe6;
+  border-bottom: 1px solid #e6e7e9;
   vertical-align: top;
   white-space: pre-wrap;
 }
@@ -102,7 +102,7 @@
 .production-table-wrap th {
   position: sticky;
   top: 0;
-  background: #f0f5f1;
+  background: #f2f2f3;
   z-index: 1;
 }
 
@@ -113,7 +113,7 @@
 
 .production-note,
 .production-dialogue-original {
-  background: #f3f7f3;
+  background: #f4f5f6;
   border-radius: 6px;
   padding: 10px;
   margin: 8px 0;
@@ -126,7 +126,7 @@
 
 .production-note .production-reply {
   padding-left: 12px;
-  border-left: 2px solid #c9ddd0;
+  border-left: 2px solid #d0d2d6;
 }
 
 #editor p[data-scene-number]:not([data-scene-number=""])::before {
@@ -134,7 +134,7 @@
   position: absolute;
   font-size: 0.8em;
   transform: translate(-140%, 0.1em);
-  color: #50665a;
+  color: #555a61;
 }
 
 #editor p[data-revision]:not([data-revision=""]) {
@@ -153,6 +153,6 @@
 }
 
 #editor p.production-annotated {
-  text-decoration: underline dotted #759c85;
+  text-decoration: underline dotted #808791;
   text-underline-offset: 0.2em;
 }

@@ -7,7 +7,7 @@ function open() {
     height: 900,
     minWidth: 800,
     minHeight: 600,
-    backgroundColor: '#f5f6f5',
+    backgroundColor: '#f5f5f6',
     icon: path.join(__dirname, '..', 'build', 'icon.png')
   });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
