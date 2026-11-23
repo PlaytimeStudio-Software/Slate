@@ -1,8 +1,28 @@
 # Slate Screenwriting Studio
 
-Slate is a browser-based screenplay editor with a beat board, scene navigation, revision tracking, production reports, and FDX, Fountain, and PDF tools.
+Slate is a desktop screenplay editor with a beat board, scene navigation, revision tracking, production reports, and FDX, Fountain, and PDF tools. It installs on Windows, macOS, and Linux.
 
-## Run locally
+## Install
+
+Installers are built by the **Build installers** workflow. In the repository's **Actions** tab, open that workflow, select **Run workflow**, and download the artifact for your system when it finishes: an `.exe` setup for Windows, a `.dmg` for macOS, or an `.AppImage` for Linux. Pushing a tag that starts with `v` runs the same build.
+
+The installers are not code-signed, so Windows SmartScreen and macOS Gatekeeper warn on first launch.
+
+## Run the desktop app from source
+
+```sh
+npm install
+```
+
+```sh
+npm run desktop
+```
+
+To build an installer for the system you are on, run `npm run installer`. The result is written to `release/`.
+
+Drafts are stored in the app's own data on your computer. Live collaboration is unavailable in the desktop app; it needs the server described below.
+
+## Run in a browser
 
 Install Node.js 24 or newer. Unzip the download, open a terminal in the `slate` folder, and run:
 

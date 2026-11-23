@@ -10,6 +10,42 @@
     "prestart": "npm run build",
     "start": "node scripts/dev.mjs",
     "check": "npm run build && node --check scripts/dev.mjs && node --check dist/server/index.js",
-    "test": "node --test"
+    "test": "node --test",
+    "desktop": "electron .",
+    "installer": "electron-builder"
+  },
+  "devDependencies": {
+    "electron": "^45.4.1",
+    "electron-builder": "^26.18.0"
+  },
+  "description": "Screenwriting studio",
+  "main": "desktop/main.js",
+  "build": {
+    "appId": "software.playtimestudio.slate",
+    "productName": "Slate",
+    "files": [
+      "desktop/**",
+      "dist/**",
+      "!dist/server/**",
+      "build/icon.png"
+    ],
+    "win": {
+      "target": "nsis"
+    },
+    "mac": {
+      "target": "dmg",
+      "category": "public.app-category.productivity"
+    },
+    "linux": {
+      "target": "AppImage",
+      "category": "Office"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "directories": {
+      "output": "release"
+    }
   }
 }

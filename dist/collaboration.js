@@ -206,8 +206,8 @@
 
   S.register('collaboration', () => {
     const body = element('div');
-    if (document.querySelector('meta[name="slate-collaboration"]')?.content === 'disabled') {
-      body.append(element('p', 'This GitHub Pages copy supports local editing. Shared drafts and chat are available when Slate runs with its server.'));
+    if (location.protocol === 'file:' || document.querySelector('meta[name="slate-collaboration"]')?.content === 'disabled') {
+      body.append(element('p', 'This copy of Slate supports local editing. Shared drafts and chat are available when Slate runs with its server.'));
       S.dialog('Live collaboration', body);
       return;
     }

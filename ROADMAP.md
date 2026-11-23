@@ -2,11 +2,11 @@
 
 ## Context
 
-Slate is a browser screenplay editor (vanilla JS, no dependencies, ~3,000 lines) with a Cloudflare Worker / local Node backend for shared sessions. The goal is a tool that does what Final Draft does and produces the same industry-standard pages, inside Slate's existing interface. The current HTML/CSS layout is the GUI and is kept; it does not imitate Final Draft's window.
+Slate is a desktop screenplay editor (vanilla JS in an Electron shell, ~3,000 lines) with a Cloudflare Worker / local Node backend for shared sessions. The goal is a tool that does what Final Draft does and produces the same industry-standard pages, inside Slate's existing interface. The current HTML/CSS layout is the GUI and is kept; it does not imitate Final Draft's window.
 
 The code review shows Slate is wide but shallow. Almost every Final Draft feature has an entry in the "All tools" palette (revisions, scene numbers, locked pages, tags, reports, beat board, FDX/Fountain/PDF import, title page, templates, collaboration). What is missing is the core that makes Final Draft feel like Final Draft: a paginated page you type on, exact industry formatting, smart Tab/Enter, SmartType autocomplete, inline text styling, and real file handling. The roadmap fixes the core first, then deepens the features that already exist.
 
-Assumptions (change these and the order changes): stays browser-based and dependency-free as the README promises; US Letter first; writer-facing features before production features.
+Assumptions (change these and the order changes): ships as an installed desktop app (Electron shell around the existing HTML/CSS/JS, which stays free of runtime dependencies); US Letter first; writer-facing features before production features.
 
 ## What exists today
 
@@ -71,9 +71,9 @@ Assumptions (change these and the order changes): stays browser-based and depend
 
 ### Phase 4: Documents and files
 - Document library: multiple scripts, recent list, duplicate, delete; store in IndexedDB instead of localStorage.
-- Open/Save/Save As to real files with the File System Access API where available, download fallback elsewhere. Native format stays JSON; `.fdx` open/save without loss is the compatibility target.
+- Open/Save/Save As to real files through native dialogs, with `.fdx` and Slate files opening on double-click and a recent-files list. Native format stays JSON; `.fdx` open/save without loss is the compatibility target.
 - Timed autosave with restorable versions (fold the existing backups tool into this).
-- Installable PWA with offline use.
+- Code-signed installers and automatic updates.
 - FDX fidelity pass: title page, scene numbers, revisions, locked pages, dual dialogue, notes, tags, SmartType lists, and unknown elements preserved on round trip.
 - A4 page size; template formats (TV half-hour, one-hour, multicam, stage play) with their own element margins.
 
