@@ -54,13 +54,15 @@ Assumptions (change these and the order changes): ships as an installed desktop 
 - Page X of Y in the status bar, scene length in eighths in the Navigator, and a zoom slider with fit-width.
 - Left for later: pagination reruns over the whole script on each edit (make it incremental with the editor engine in phase 3); elements that do not print, such as outline cues, still take space on screen, so a page containing them is taller than a sheet.
 
-### Phase 2: Typing behavior
-- Final Draft Tab/Enter matrix per element, with the Enter-on-empty-line element picker.
-- Ctrl/Cmd+1..9 element shortcuts; element shown and changeable from the toolbar (already there).
-- SmartType lists built from the script: characters, locations, times of day, scene intros, transitions, extensions. Inline dropdown, accept with Tab/Enter.
-- Automatic (CONT'D) for consecutive speeches by the same character; automatic uppercase for headings/characters/transitions (exists via CSS, needs to hold on export).
-- Smart quotes, double-dash, and auto-parentheses options.
-- Dual dialogue rendered side by side in editor and print.
+### Phase 2: Typing behavior (done)
+- Enter moves to the element that usually follows (Scene Heading to Action, Character to Dialogue, Dialogue to Action, Transition to Scene Heading); Enter on an empty line opens an element picker.
+- Tab moves to the likely next element: an empty Action becomes a Character, Tab after a cue or speech starts a Parenthetical, Tab in a Scene Heading adds the " - " before the time of day. Shift+Tab steps back through all elements.
+- Ctrl/Cmd+1..9 set the element directly.
+- Suggestions while typing, built from the script: character names (the other speaker in an exchange first), extensions such as V.O. and O.S., scene intros, locations, times of day, and transitions. Tab or Enter accepts.
+- (CONT'D) is added automatically, on screen and in print, when a character speaks again in the same scene.
+- Dual dialogue is laid out side by side in the editor, print, PDF and plain text. RTF export still stacks the two speeches.
+- Typing options (Tools tab): automatic (CONT'D), brackets on new parentheticals, curly quotes, and dashes from two hyphens. The last two are off by default.
+- Scene Headings, Characters, Transitions and Shots are written in capitals to FDX and Fountain.
 
 ### Phase 3: Editor engine
 - Inline styling runs (bold, italic, underline, strikethrough, highlight, color) stored as ranges inside a block; migrate `block[2]`; round-trip through FDX `<Text Style>` and Fountain `*`/`_`.

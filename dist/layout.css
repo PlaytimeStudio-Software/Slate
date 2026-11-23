@@ -1,5 +1,7 @@
 #editor { padding-bottom: calc(var(--tail, 0) * 12pt); }
 .compact-script #editor { padding-bottom: 0; }
+#editor p { margin-top: calc(var(--lift, 0) * -12pt); }
+#editor p[data-contd]::after { content: " (CONT'D)"; }
 #editor p.forced-break { min-height: 0; margin-bottom: 0; }
 .page-split { display: block; width: 8.5in; margin: calc(min(var(--fill), 0) * 12pt) 0 0 calc(var(--indent, 0) * -1ch - 1.5in); background: var(--paper); font-weight: normal; font-style: normal; text-transform: none; text-align: left; line-height: 0; user-select: none; cursor: default; }
 .page-split i { display: inline-block; box-sizing: border-box; width: 100%; vertical-align: top; line-height: 12pt; font-style: normal; }
@@ -12,3 +14,7 @@
 .page-head { position: relative; height: 1in; }
 .page-head::after { content: attr(data-number) '.'; position: absolute; top: .5in; right: 1in; }
 @media print { .page-split { display: none; } }
+.suggest { position: fixed; z-index: 6; min-width: 180px; max-height: 240px; overflow: auto; padding: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--chrome); color: var(--ink); box-shadow: 0 8px 24px #0003; font-size: 13px; }
+.suggest div { display: flex; justify-content: space-between; gap: 18px; padding: 5px 9px; border-radius: 5px; cursor: default; white-space: nowrap; }
+.suggest div[aria-selected=true] { background: var(--accent-soft); }
+.suggest kbd { color: var(--muted); font: 11px ui-monospace, monospace; }

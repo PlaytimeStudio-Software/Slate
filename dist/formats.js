@@ -195,6 +195,8 @@
     return ['bold', 'italic', 'underline'].filter((key) => style?.[key]).map((key) => key[0].toUpperCase() + key.slice(1)).join('+');
   }
 
+  const exportCase = (type, text) => ['Scene Heading', 'Character', 'Transition', 'Shot'].includes(type) ? text.toUpperCase() : text;
+
   function formatFdx(project) {
     const paragraphXml = (type, runs, options = {}) => {
       const attrs = Object.entries(options).map(([name, value]) => ` ${name}="${xmlText(value)}"`).join('');
@@ -204,7 +206,8 @@
     let lastSpeech = -1;
     let dualSpeech = false;
     for (let index = 0; index < project.blocks.length; index += 1) {
-      const [type, text, style, , metadata = {}] = project.blocks[index];
+      const [type, typed, style, , metadata = {}] = project.blocks[index];
+      const text = exportCase(type, typed);
       if (metadata.pageBreak) continue;
       if (type === 'Character' && !metadata.dual) {
         if (dualSpeech) output.push('</DualDialogue></Paragraph>');
@@ -249,7 +252,8 @@
     const chunks = [];
     let speech = null;
     for (let index = 0; index < project.blocks.length; index += 1) {
-      const [type, text, style, , metadata = {}] = project.blocks[index];
+      const [type, typed, style, , metadata = {}] = project.blocks[index];
+      const text = exportCase(type, typed);
       if (metadata.pageBreak) chunks.push('===');
       else if (type === 'Character') {
         speech = [`@${fountainEmphasis(text, style)}${metadata.dual ? ' ^' : ''}`];
@@ -418,6 +422,62 @@
     return settings[type] || { indent: 0, width: 60, space: 1 };
   }
 
+  const speechTypes = ['Dialogue', 'Parenthetical'];
+  const speaker = (value) => value.replace(/\s*\([^)]*\)\s*$/g, '').trim().toUpperCase();
+
+  function speechStart(index) {
+    const { blocks } = slate.state;
+    let start = index;
+    while (start > 0 && speechTypes.includes(blocks[start]?.[0])) start -= 1;
+    return blocks[start]?.[0] === 'Character' ? start : -1;
+  }
+
+  function speechEnd(start) {
+    const { blocks } = slate.state;
+    let end = start + 1;
+    while (end < blocks.length && speechTypes.includes(blocks[end][0])) end += 1;
+    return end;
+  }
+
+  function dualRole(index) {
+    const { blocks } = slate.state;
+    const start = speechStart(index);
+    if (start < 0) return null;
+    if (blocks[start][4]?.dual) {
+      const previous = start > 0 ? speechStart(start - 1) : -1;
+      return previous >= 0 && !blocks[previous][4]?.dual ? 'right' : null;
+    }
+    const next = blocks[speechEnd(start)];
+    return next?.[0] === 'Character' && next[4]?.dual ? 'left' : null;
+  }
+
+  function dualSettings(type, role) {
+    const column = role === 'right' ? 32 : 0;
+    if (type === 'Character') return { indent: column + 8, width: 20, space: 0 };
+    if (type === 'Parenthetical') return { indent: column + 4, width: 20, space: 0 };
+    return { indent: column, width: 28, space: 1 };
+  }
+
+  function blockSettings(index) {
+    const [type, , , , metadata = {}] = slate.state.blocks[index];
+    const role = dualRole(index);
+    const settings = role ? dualSettings(type, role) : screenplaySettings(type, metadata);
+    const insideSpeech = type === 'Dialogue' && slate.state.blocks[index + 1]?.[0] === 'Parenthetical';
+    return insideSpeech ? { ...settings, space: 0 } : settings;
+  }
+
+  function autoContd(index) {
+    if (slate.typing?.contd === false) return false;
+    const { blocks } = slate.state;
+    const [type, text, , , metadata = {}] = blocks[index];
+    if (type !== 'Character' || metadata.dual || !speaker(text) || /\(CONT'?D\.?\)/i.test(text)) return false;
+    for (let previous = index - 1; previous >= 0; previous -= 1) {
+      if (blocks[previous][0] === 'Scene Heading') return false;
+      if (blocks[previous][0] === 'Character') return speaker(blocks[previous][1]) === speaker(text);
+    }
+    return false;
+  }
+
   function wrapRows(value, width) {
     const rows = [];
     let start = 0;
@@ -456,6 +516,8 @@
     const pages = [{ number: '1', used: 0, entries: [] }];
     const pageByBlock = [];
     const breaks = [];
+    const duals = [];
+    const grouped = new Set();
     let page = pages[0];
     let leadingCue;
     let ordinaryNumber = 1;
@@ -487,7 +549,38 @@
       page.entries.push({ ...entry, line: page.used + 1 });
       page.used += entry.lines.length + space;
     };
+    const dualSide = (start, role) => {
+      const side = [];
+      for (let index = start; index < speechEnd(start); index += 1) {
+        const [type, rawText, style] = blocks[index];
+        const printed = slate.productionPrintText ? slate.productionPrintText(index) : rawText;
+        const settings = blockSettings(index);
+        grouped.add(index);
+        if (printed != null) side.push({ index, type, settings, style, revision: slate.productionRevisionColor?.(index), lines: wrapWords(type === 'Character' ? printed.toUpperCase() : printed, settings.width) });
+      }
+      return side;
+    };
+    const sideLines = (side) => side.reduce((total, entry) => total + entry.lines.length + entry.settings.space, 0);
     blocks.forEach(([type, rawText, style, id, metadata = {}], index) => {
+      if (grouped.has(index)) {
+        pageByBlock[index] = page.number;
+        return;
+      }
+      if (type === 'Character' && dualRole(index) === 'left') {
+        const left = dualSide(index, 'left');
+        const right = dualSide(speechEnd(index), 'right');
+        const [leftLines, rightLines] = [sideLines(left), sideLines(right)];
+        if (page.entries.length && Math.max(leftLines, rightLines) > pageLines - page.used) addPage(undefined, { index });
+        const top = page.used;
+        for (const entry of left) add(entry, entry.settings.space);
+        page.used = top;
+        for (const entry of right) add(entry, entry.settings.space);
+        page.used = top + Math.max(leftLines, rightLines);
+        duals.push({ start: speechEnd(index), end: speechEnd(speechEnd(index)) - 1, leftLines, rightLines });
+        pageByBlock[index] = page.number;
+        leadingCue = undefined;
+        return;
+      }
       if (metadata.pageBreak) {
         if (page.entries.length) addPage(undefined, { index });
         pageByBlock[index] = page.number;
@@ -498,8 +591,9 @@
         pageByBlock[index] = page.number;
         return;
       }
-      const settings = screenplaySettings(type, metadata);
-      const display = ['Scene Heading', 'Character', 'Transition', 'Shot'].includes(type) || settings.uppercase ? printed.toUpperCase() : printed;
+      const settings = blockSettings(index);
+      const upper = ['Scene Heading', 'Character', 'Transition', 'Shot'].includes(type) || settings.uppercase ? printed.toUpperCase() : printed;
+      const display = autoContd(index) ? `${upper} (CONT'D)` : upper;
       const shown = display.replace(/\t/g, '    ');
       const rows = wrapRows(shown, settings.width);
       const splittable = shown.length === rawText.length;
@@ -520,7 +614,7 @@
       pageByBlock[index] = page.number;
       const number = type === 'Scene Heading' ? (slate.productionSceneLabel ? slate.productionSceneLabel(index) : metadata.sceneNumber) : '';
       const entry = { index, type, settings, style, number, revision: slate.productionRevisionColor?.(index) };
-      if (type === 'Character') leadingCue = display;
+      if (type === 'Character') leadingCue = upper.replace(/\s*\(CONT'?D\.?\)\s*$/i, '');
       while (lines.length > pageLines - page.used) {
         const isSpeech = type === 'Dialogue' && Boolean(leadingCue);
         const withheld = isSpeech ? 1 : 0;
@@ -536,7 +630,7 @@
       }
       if (lines.length) add({ ...entry, lines }, settings.space);
     });
-    return { pages, pageByBlock, breaks };
+    return { pages, pageByBlock, breaks, duals };
   }
 
   function makeTitlePage(project) {
@@ -609,13 +703,14 @@
     return pages.map((page) => {
       const lines = [];
       for (const entry of page.entries) {
-        while (lines.length < entry.line - 1) lines.push('');
         const { indent, width, align } = entry.settings;
-        for (const line of entry.lines) {
+        entry.lines.forEach((line, offset) => {
+          const row = entry.line - 1 + offset;
+          while (lines.length <= row) lines.push('');
           const extra = Math.max(0, width - Array.from(line).length);
           const padding = align === 'right' ? extra : align === 'center' ? Math.floor(extra / 2) : 0;
-          lines.push(' '.repeat(indent + padding) + line);
-        }
+          lines[row] = lines[row].padEnd(indent + padding) + line;
+        });
       }
       return lines.join('\n');
     }).join('\n\n');
@@ -831,7 +926,7 @@
   for (const [name, command] of Object.entries({ 'title-page': openTitlePage, 'print-preview': openPrintPreview, export: openExport, import: openImport, templates: openTemplates })) {
     slate.register(name, command);
   }
-  slate.formats = { parseFdx, parseFountain, formatFdx, formatFountain, paginate, emptyProject, screenplaySettings, pageLines };
+  slate.formats = { parseFdx, parseFountain, formatFdx, formatFountain, paginate, emptyProject, blockSettings, autoContd, plainText, pageLines };
   slate.pageOf = (index) => paginate().pageByBlock[index] || '1';
   slate.pagesForBlocks = () => paginate().pageByBlock;
   slate.pageAnchors = () => {

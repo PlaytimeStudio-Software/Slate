@@ -1,10 +1,11 @@
 (() => {
   const S = window.Slate;
-  const { paginate, screenplaySettings, pageLines } = S.formats;
+  const { paginate, blockSettings, autoContd, pageLines } = S.formats;
   const editor = document.querySelector('#editor');
   let result;
   let pending;
   let lengths = '';
+  let lifted = [];
 
   function pagination() {
     result ??= paginate();
@@ -29,8 +30,8 @@
   }
 
   function layoutDecorate(paragraph, index) {
-    const [type, , , , metadata = {}] = S.state.blocks[index];
-    const settings = screenplaySettings(type, metadata);
+    const [, , , , metadata = {}] = S.state.blocks[index];
+    const settings = blockSettings(index);
     paragraph.style.setProperty('--indent', settings.indent);
     paragraph.style.setProperty('--width', settings.width);
     paragraph.style.setProperty('--space', settings.space);
@@ -89,6 +90,20 @@
       clearBreaks(paragraph);
       for (const item of wanted.toSorted((left, right) => right.offset - left.offset)) insertBreak(paragraph, item);
       if (signature) paragraph.dataset.breaks = signature;
+    });
+    for (const paragraph of lifted) {
+      paragraph.style.removeProperty('--lift');
+      if (paragraph.isConnected) layoutDecorate(paragraph, Number(paragraph.dataset.index));
+    }
+    lifted = [];
+    for (const { start, end, leftLines, rightLines } of byBlock.size || result.pages.length === 1 ? result.duals : []) {
+      const [first, last] = [editor.children[start], editor.children[end]];
+      first.style.setProperty('--lift', leftLines);
+      last.style.setProperty('--space', blockSettings(end).space + Math.max(0, leftLines - rightLines));
+      lifted.push(first, last);
+    }
+    [...editor.children].forEach((paragraph, index) => {
+      if (S.state.blocks[index][0] === 'Character') paragraph.toggleAttribute('data-contd', autoContd(index));
     });
     editor.style.setProperty('--tail', byBlock.size || result.pages.length === 1 ? Math.max(0, pageLines - result.pages.at(-1).used) : 0);
     const next = S.scenes().map(sceneLines).join();

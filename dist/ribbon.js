@@ -83,7 +83,7 @@
       ['Script', [['Title page', 'title', { command: 'title-page' }], ['Characters', 'characters', { command: 'characters' }], ['Statistics', 'stats', { view: 'stats' }]]]
     ]],
     ['Tools', [
-      ['Writing', [['Spelling', 'spelling', { command: 'review-spelling' }], ['Read aloud', 'speak', { command: 'read-aloud' }], ['Sprint timer', 'sprint', { command: 'sprint' }]]],
+      ['Writing', [['Spelling', 'spelling', { command: 'review-spelling' }], ['Read aloud', 'speak', { command: 'read-aloud' }], ['Sprint timer', 'sprint', { command: 'sprint' }], ['Typing', 'shortcuts', { command: 'typing-options' }]]],
       ['Search', [['All tools', 'tools', { id: 'tools' }]]]
     ]],
     ['Production', [
@@ -220,9 +220,10 @@
     function shortcuts() {
       const body = node('div', '', 'shortcut-list');
       for (const [keys, action] of [
-        ['Tab', 'Change the element of the current paragraph'],
-        ['Shift + Tab', 'Change the element in reverse order'],
-        ['Enter', 'Start the next paragraph'],
+        ['Tab', 'Move to the element that usually comes next, or accept a suggestion'],
+        ['Shift + Tab', 'Step back through the elements'],
+        ['Enter', 'Start the next paragraph; on an empty line, choose an element'],
+        ['Ctrl or Cmd + 1 to 9', 'Scene Heading, Action, Character, Parenthetical, Dialogue, Transition, Shot, General, Outline Action'],
         ['Shift + Enter', 'Break the line inside a paragraph'],
         ['Ctrl or Cmd + Z', 'Undo'],
         ['Ctrl or Cmd + Shift + Z', 'Redo'],

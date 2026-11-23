@@ -3,6 +3,9 @@ const editor = $('#editor');
 const localKey = 'slate-screenplay-v1';
 const baseTypes = ['Scene Heading', 'Action', 'Character', 'Dialogue', 'Parenthetical', 'Transition', 'Shot', 'General', 'Outline Action'];
 const commands = new Map();
+const enterNext = { 'Scene Heading': 'Action', Character: 'Dialogue', Parenthetical: 'Dialogue', Dialogue: 'Action', Transition: 'Scene Heading', General: 'General' };
+const tabEmpty = { Action: 'Character', Character: 'Transition', Transition: 'Scene Heading', 'Scene Heading': 'Action', Dialogue: 'Parenthetical', Parenthetical: 'Dialogue' };
+const tabAfter = { Character: 'Parenthetical', Dialogue: 'Parenthetical', Parenthetical: 'Dialogue' };
 let state = normalize(readLocal(localKey, initial));
 let current = 0;
 let view = 'script';
@@ -221,11 +224,37 @@ function changeType(type) {
   const block = state.blocks[current];
   const before = block[1];
   block[0] = type;
-  if (type === 'Parenthetical' && !before) block[1] = '()';
+  if (type === 'Parenthetical' && !before && Slate.typing?.parentheses !== false) block[1] = '()';
+  if (type !== 'Parenthetical' && before === '()') block[1] = '';
   Slate.productionOnEdit?.(current, before, block[1]);
   render();
-  focusBlock(current, type === 'Parenthetical' && !before ? 1 : offset ?? null);
+  focusBlock(current, block[1] === '()' ? 1 : offset ?? null);
   save();
+}
+
+function insertAfter(index, type) {
+  checkpoint();
+  const text = type === 'Parenthetical' && Slate.typing?.parentheses !== false ? '()' : '';
+  state.blocks.splice(index + 1, 0, [type, text, null, uid()]);
+  Slate.productionOnInsert?.(index + 1);
+  render();
+  focusBlock(index + 1, text ? 1 : 0);
+  save();
+}
+
+function setText(index, text, caret) {
+  const paragraph = editor.children[index];
+  const block = state.blocks[index];
+  const before = block[1];
+  block[1] = text;
+  Slate.clearBreaks?.(paragraph);
+  paragraph.textContent = text;
+  Slate.productionOnEdit?.(index, before, text);
+  decorate(paragraph, index);
+  if (block[0] === 'Scene Heading') renderScenes();
+  focusBlock(index, caret);
+  save();
+  Slate.paginateSoon?.();
 }
 
 function inferType(type, text) {
@@ -234,7 +263,7 @@ function inferType(type, text) {
   return type;
 }
 
-function paragraphEdit(paragraph, index) {
+function paragraphEdit(paragraph, index, event) {
   const block = state.blocks[index];
   const before = block[1];
   Slate.clearBreaks?.(paragraph);
@@ -244,26 +273,47 @@ function paragraphEdit(paragraph, index) {
   if (block[0] === 'Scene Heading') renderScenes();
   save();
   Slate.paginateSoon?.();
+  Slate.typingInput?.(paragraph, index, event);
 }
 
 function handleParagraphKey(event, paragraph, index) {
   if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (Slate.typingKey?.(event, paragraph, index)) return;
   const block = state.blocks[index];
+  const blank = !block[1].trim() || (block[0] === 'Parenthetical' && block[1] === '()');
   if (event.key === 'Tab') {
     event.preventDefault();
     const types = paragraphTypes();
-    changeType(types[(types.indexOf(block[0]) + (event.shiftKey ? -1 : 1) + types.length) % types.length]);
+    if (event.shiftKey) changeType(types[(types.indexOf(block[0]) - 1 + types.length) % types.length]);
+    else if (blank && tabEmpty[block[0]]) changeType(tabEmpty[block[0]]);
+    else if (block[0] === 'Scene Heading') {
+      if (!block[1].includes(' - ')) {
+        checkpoint();
+        setText(index, block[1].trimEnd() + ' - ', block[1].trimEnd().length + 3);
+        Slate.typingInput?.(paragraph, index);
+      }
+    } else if (tabAfter[block[0]]) insertAfter(index, tabAfter[block[0]]);
+    else if (block[0] === 'Action') changeType('Character');
+    else changeType(types[(types.indexOf(block[0]) + 1) % types.length]);
     return;
   }
   if (event.key === 'Enter' && !event.shiftKey) {
     event.preventDefault();
+    if (blank && Slate.elementPicker) {
+      Slate.elementPicker(paragraph);
+      return;
+    }
+    if (block[0] === 'Parenthetical') {
+      insertAfter(index, 'Dialogue');
+      return;
+    }
     checkpoint();
     const offsets = selectionOffsets(paragraph) ?? { start: block[1].length, end: block[1].length };
     const originalText = block[1];
     block[1] = originalText.slice(0, offsets.start);
     block[0] = inferType(block[0], block[1]);
     Slate.productionOnEdit?.(index, originalText, block[1]);
-    const nextType = { Character: 'Dialogue', Parenthetical: 'Dialogue', Dialogue: 'Character' }[block[0]] ?? 'Action';
+    const nextType = enterNext[block[0]] ?? 'Action';
     state.blocks.splice(index + 1, 0, [nextType, originalText.slice(offsets.end), null, uid()]);
     Slate.productionOnInsert?.(index + 1);
     render();
@@ -315,7 +365,7 @@ function renderEditor() {
       checkpoint();
       if (!event.isComposing) Slate.clearBreaks?.(paragraph);
     });
-    paragraph.addEventListener('input', () => paragraphEdit(paragraph, index));
+    paragraph.addEventListener('input', event => paragraphEdit(paragraph, index, event));
     paragraph.addEventListener('keydown', event => handleParagraphKey(event, paragraph, index));
     fragment.append(paragraph);
   });
@@ -438,7 +488,7 @@ function setView(next) {
 window.Slate = {
   get state() { return state; },
   get current() { return current; },
-  commit, replace, render, renderScenes, setView, goto, toast, download, dialog, scenes, uid, wordCount, characterName,
+  commit, replace, render, renderScenes, setView, setText, checkpoint, selectionOffsets, setType: changeType, goto, toast, download, dialog, scenes, uid, wordCount, characterName,
   paragraphId: index => state.blocks[index]?.[3],
   getSelectionText: () => selectedText,
   register: (name, callback) => commands.set(name, callback),

@@ -43,3 +43,46 @@ test('page breaks report where a split speech continues', () => {
   assert.ok(slate.state.blocks[split.index][1].slice(split.offset).startsWith(continued.lines[0]));
   for (const item of breaks) assert.equal(item.fill, 54 - pages[pages.findIndex((candidate) => candidate.number === item.number) - 1].used);
 });
+
+function project(blocks) {
+  const slate = loadFormats({ title: 'Test', notes: [], beats: [], blocks });
+  return slate.formats;
+}
+
+test('a character who speaks again in the same scene is marked continued', () => {
+  const formats = project([
+    ['Scene Heading', 'INT. ROOM - DAY'], ['Character', 'TOM'], ['Dialogue', 'One.'], ['Action', 'He waits.'],
+    ['Character', 'TOM'], ['Dialogue', 'Two.'], ['Character', 'ELLIS'], ['Dialogue', 'Three.'],
+    ['Scene Heading', 'INT. HALL - DAY'], ['Character', 'ELLIS'], ['Dialogue', 'Four.']
+  ]);
+  assert.deepEqual([1, 4, 6, 9].map((index) => formats.autoContd(index)), [false, true, false, false]);
+  assert.match(formats.plainText(), /TOM \(CONT'D\)\n {10}Two\./);
+});
+
+test('dual dialogue prints side by side', () => {
+  const formats = project([
+    ['Character', 'TOM'], ['Dialogue', 'Left line.'],
+    ['Character', 'ELLIS', null, null, { dual: true }], ['Parenthetical', '(low)'], ['Dialogue', 'Right line.'],
+    ['Action', 'They stop.']
+  ]);
+  assert.deepEqual(formats.plainText().split('\n'), [
+    '        TOM                             ELLIS',
+    'Left line.                          (low)',
+    '                                Right line.',
+    '',
+    'They stop.'
+  ]);
+  assert.deepEqual(JSON.parse(JSON.stringify(formats.paginate().duals)), [{ start: 2, end: 4, leftLines: 3, rightLines: 4 }]);
+});
+
+test('a parenthetical inside a speech follows the dialogue without a blank line', () => {
+  const formats = project([['Character', 'TOM'], ['Dialogue', 'One.'], ['Parenthetical', '(beat)'], ['Dialogue', 'Two.']]);
+  assert.deepEqual(formats.plainText().split('\n').map((line) => line.trim()), ['TOM', 'One.', '(beat)', 'Two.']);
+});
+
+test('headings and cues export in capitals', () => {
+  const slate = loadFormats();
+  const state = { title: 'Test', notes: [], beats: [], blocks: [['Scene Heading', 'int. room - day'], ['Character', 'tom'], ['Dialogue', 'Quiet line.']] };
+  assert.match(slate.formats.formatFountain(state), /\.INT\. ROOM - DAY\n\n@TOM\nQuiet line\./);
+  assert.match(slate.formats.formatFdx(state), /<Text>INT\. ROOM - DAY<\/Text>.*\n.*<Text>TOM<\/Text>.*\n.*<Text>Quiet line\.<\/Text>/);
+});
