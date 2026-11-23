@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Write, plan, revise, and produce your screenplay in Slate.">
+  <meta name="slate-collaboration" content="enabled">
+  <title>Slate — Screenwriting Studio</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="production.css">
+  <link rel="stylesheet" href="story.css">
+  <link rel="stylesheet" href="formats.css">
+  <link rel="stylesheet" href="tools.css">
+</head>
+<body>
+<header>
+  <a class="brand" href="#" aria-label="Slate"><span class="logo" aria-hidden="true">▰</span> slate</a>
+  <div class="document">
+    <input id="title" aria-label="Screenplay title" value="The Last Light">
+    <span id="saved">Saved on this device</span>
+  </div>
+  <div class="header-actions">
+    <button id="import">Import</button>
+    <button id="export" class="primary">Export script</button>
+  </div>
+</header>
+<nav aria-label="Workspace">
+  <div class="tabs">
+    <button class="active" data-view="script">▤ &nbsp; Script</button>
+    <button data-view="board">▦ &nbsp; Beat board</button>
+    <button data-view="stats">◷ &nbsp; Statistics</button>
+  </div>
+  <div class="workspace-actions">
+    <button id="new" data-command="templates">New screenplay</button>
+    <button id="focus" aria-pressed="false">Focus mode</button>
+    <button id="tools" aria-haspopup="dialog">All tools <span aria-hidden="true">⌘</span></button>
+  </div>
+</nav>
+<main>
+  <aside class="navigator">
+    <div class="aside-title">Navigator <button id="addScene" title="Add scene" aria-label="Add scene">＋</button></div>
+    <div class="subtabs"><span class="selected">Scenes</span><span id="sceneCount"></span></div>
+    <input id="search" placeholder="Find a scene…" aria-label="Find a scene">
+    <div id="scenes"></div>
+    <div class="navigator-actions">
+      <button data-command="reorder-scenes">Reorder scenes</button>
+      <button data-command="reports">Reports &amp; breakdowns</button>
+    </div>
+  </aside>
+  <section class="workspace">
+    <div class="toolbar">
+      <div>
+        <button id="undo" title="Undo" aria-label="Undo">↶</button>
+        <button id="redo" title="Redo" aria-label="Redo">↷</button>
+        <span class="divider"></span>
+        <select id="element" aria-label="Paragraph type"></select>
+        <span id="production-indicator"></span>
+      </div>
+      <div>
+        <button id="bold" title="Bold"><b>B</b></button>
+        <button id="italic" title="Italic"><i>I</i></button>
+        <button id="underline" title="Underline"><u>U</u></button>
+        <span class="divider"></span>
+        <select id="zoom" aria-label="Zoom">
+          <option value="0.85">85%</option><option value="1" selected>100%</option><option value="1.15">115%</option>
+        </select>
+        <button id="print" title="Print and PDF" aria-label="Print and PDF">▣</button>
+      </div>
+    </div>
+    <div class="canvas" id="canvas">
+      <div class="paper" id="paper"><div class="page-number">1.</div><div id="editor" aria-label="Screenplay editor" spellcheck="true"></div></div>
+    </div>
+    <div id="board" hidden>
+      <div class="view-heading"><h1>Beat board</h1><button id="addBeat" class="primary">Add beat</button></div>
+      <div id="cards"></div>
+    </div>
+    <div id="stats" hidden></div>
+    <footer><span id="counts"></span><span>Tab to change element <span class="footer-dot">·</span> Enter to continue</span>
+      <button id="sprintStatus" data-command="sprint" hidden></button><span id="currentElement">Scene Heading</span>
+    </footer>
+  </section>
+  <aside class="inspector">
+    <div class="aside-title">Script notes <span class="note-icon" aria-hidden="true">▧</span></div>
+    <div id="notes"></div>
+    <button id="addNote" class="add-note">＋ Add a project note</button>
+    <button data-command="script-note" class="add-note">＋ Note on current paragraph</button>
+  </aside>
+</main>
+<div id="toast" role="status"></div>
+<input id="file" type="file" accept=".fdx,.fountain,.txt,.json,.pdf" hidden>
+<dialog id="exportDialog"></dialog>
+<script src="sample.js"></script>
+<script src="app.js"></script>
+<script src="production.js"></script>
+<script src="story.js"></script>
+<script src="formats.js"></script>
+<script src="tools.js"></script>
+<script src="collaboration.js"></script>
+</body>
+</html>

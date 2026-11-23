@@ -1,0 +1,8 @@
+dist/server/
+dist/.openai/
+node_modules/
+.wrangler/
+.slate-data/
+.env
+.env.*
+!.env.example
