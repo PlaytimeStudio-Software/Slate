@@ -42,7 +42,7 @@ Assumptions (change these and the order changes): stays browser-based and depend
 
 ## Roadmap
 
-### Phase 0: Make the repo buildable
+### Phase 0: Make the repo buildable (done)
 - Restore the directory layout the scripts expect; rename `download` to `.gitignore`.
 - Confirm `npm start` and `npm run check` pass; add a CI workflow that runs `check`.
 - Add a test runner (`node --test`) with fixtures: FDX, Fountain, and a pagination golden file.

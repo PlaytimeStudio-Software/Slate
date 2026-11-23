@@ -14,6 +14,14 @@ If your Node installation has no npm, run `node scripts/build.mjs` and then `nod
 
 Open [http://127.0.0.1:4173](http://127.0.0.1:4173). This runs Slate and its session API on your computer. No npm packages or cloud accounts are needed. Normal drafts are stored in the browser. Local collaboration sessions use a SQLite database in the ignored `.slate-data/` directory. You can try a shared session in two tabs on the same computer.
 
+## Test
+
+```sh
+npm test
+```
+
+The tests cover FDX and Fountain import and export and compare pagination against `tests/fixtures/long.golden.txt`. After an intended layout change, run `UPDATE_GOLDEN=1 npm test` and review the diff of that file.
+
 ## Put it on GitHub
 
 Create an empty repository on GitHub. Run these commands in the extracted `slate` directory and replace the URL with your repository's HTTPS or SSH URL:

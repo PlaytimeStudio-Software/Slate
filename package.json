@@ -9,6 +9,7 @@
     "build": "node scripts/build.mjs",
     "prestart": "npm run build",
     "start": "node scripts/dev.mjs",
-    "check": "npm run build && node --check scripts/dev.mjs && node --check dist/server/index.js"
+    "check": "npm run build && node --check scripts/dev.mjs && node --check dist/server/index.js",
+    "test": "node --test"
   }
 }

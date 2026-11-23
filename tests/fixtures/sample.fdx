@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<FinalDraft DocumentType="Script" Template="No" Version="5">
+  <Content>
+    <Paragraph Number="1" Type="Scene Heading">
+      <Text>EXT. HARBOR - NIGHT</Text>
+    </Paragraph>
+    <Paragraph Type="Action">
+      <Text>Rain needles the black water &amp; the pier. </Text>
+      <Text Style="Italic">A horn sounds.</Text>
+    </Paragraph>
+    <Paragraph Type="Character">
+      <Text>MARA</Text>
+    </Paragraph>
+    <Paragraph Type="Parenthetical">
+      <Text>(under her breath)</Text>
+    </Paragraph>
+    <Paragraph Type="Dialogue">
+      <Text Style="Bold+Underline">Last boat.</Text>
+    </Paragraph>
+    <Paragraph>
+      <DualDialogue>
+        <Paragraph Type="Character">
+          <Text>JONAH</Text>
+        </Paragraph>
+        <Paragraph Type="Dialogue">
+          <Text>You're late.</Text>
+        </Paragraph>
+        <Paragraph Type="Character">
+          <Text>MARA</Text>
+        </Paragraph>
+        <Paragraph Type="Dialogue">
+          <Text>You're early.</Text>
+        </Paragraph>
+      </DualDialogue>
+    </Paragraph>
+    <Paragraph Type="Transition">
+      <Text>CUT TO:</Text>
+    </Paragraph>
+    <Paragraph Alignment="Center" Type="Action">
+      <Text>THE END</Text>
+    </Paragraph>
+  </Content>
+  <TitlePage>
+    <Content>
+      <Paragraph Alignment="Center" Type="General">
+        <Text>Night Ferry</Text>
+      </Paragraph>
+      <Paragraph Alignment="Center" Type="General">
+        <Text>Written by</Text>
+      </Paragraph>
+      <Paragraph Alignment="Center" Type="General">
+        <Text>Ada Reyes</Text>
+      </Paragraph>
+      <Paragraph Alignment="Left" Type="General">
+        <Text>Draft date: 3 March 2026</Text>
+      </Paragraph>
+    </Content>
+  </TitlePage>
+</FinalDraft>
