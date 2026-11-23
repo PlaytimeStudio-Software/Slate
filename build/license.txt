@@ -1,0 +1,63 @@
+SLATE END USER LICENSE AGREEMENT
+
+Copyright (c) 2026 Playtime Studio. All rights reserved.
+Effective date: November 23, 2026
+
+Slate is proprietary software owned by Playtime Studio. It is confidential and is made for use inside Playtime Studio only. Read this agreement before you install or use it. By installing, copying or using Slate you agree to these terms. If you do not agree, or if Playtime Studio has not authorized you, do not install or use it and delete every copy you have.
+
+1. WHO MAY USE SLATE
+
+Slate may be used only by Playtime Studio staff and by people Playtime Studio has authorized in writing. Authorization is personal to you. You may not transfer it or share it with anyone else.
+
+2. LICENSE
+
+While you are authorized, Playtime Studio grants you a limited, non-exclusive, non-transferable, revocable license to install Slate on computers you use for Playtime Studio work and to use it for that work. Slate is licensed, not sold. Playtime Studio keeps every right that this agreement does not expressly grant.
+
+3. RESTRICTIONS
+
+You may not:
+
+(a) copy Slate or its installer, except to install it as this agreement allows and to keep one backup copy;
+(b) give, sell, rent, lend, sublicense, publish or otherwise make Slate or its installer available to anyone who is not authorized;
+(c) reverse engineer, decompile or disassemble Slate, except where the law gives you that right and it cannot be waived;
+(d) modify Slate or create derivative works from it, unless Playtime Studio has asked you to;
+(e) remove or alter any copyright, trademark or confidentiality notice;
+(f) use Slate for any purpose other than Playtime Studio work, or in a way that breaks the law.
+
+4. CONFIDENTIALITY
+
+Slate, its installer, its source code, its documentation and its unreleased features are confidential information of Playtime Studio. Keep them confidential, protect them with at least the care you give your own confidential material, and do not disclose them to anyone who is not authorized. This duty continues after this agreement ends.
+
+5. OWNERSHIP
+
+Playtime Studio owns Slate and all copyrights, trademarks, trade secrets and other rights in it. This agreement gives you no ownership of Slate.
+
+6. YOUR SCRIPTS AND OTHER CONTENT
+
+This agreement does not transfer ownership of the scripts, notes, outlines and other material written with Slate. That material belongs to whoever owns it under your agreement with Playtime Studio or under the law. Slate stores drafts on the computer where it is installed. You are responsible for exporting and backing up your work.
+
+7. THIRD-PARTY COMPONENTS
+
+Slate includes components from other parties, including Electron, Chromium and PDF.js. Those components are licensed to you under their own terms, which are included with the software, and nothing in this agreement limits the rights those terms give you.
+
+Final Draft is a trademark of its owner. Slate reads and writes the FDX file format for compatibility and is not affiliated with, endorsed by or sponsored by that owner.
+
+8. UPDATES
+
+Playtime Studio may provide updates and may change or withdraw features. This agreement applies to every update unless the update comes with different terms.
+
+9. NO WARRANTY
+
+SLATE IS PROVIDED "AS IS" AND "AS AVAILABLE", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NON-INFRINGEMENT. PLAYTIME STUDIO DOES NOT WARRANT THAT SLATE WILL BE UNINTERRUPTED OR FREE OF ERRORS OR THAT YOUR WORK WILL NOT BE LOST.
+
+10. LIMITATION OF LIABILITY
+
+TO THE EXTENT THE LAW ALLOWS, PLAYTIME STUDIO IS NOT LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL OR CONSEQUENTIAL DAMAGES, OR FOR LOSS OF DATA, WORK, PROFITS OR BUSINESS, ARISING FROM THIS AGREEMENT OR FROM THE USE OF SLATE OR THE INABILITY TO USE IT.
+
+11. TERMINATION
+
+This agreement ends automatically when you stop being authorized or when you break any of its terms. Playtime Studio may also end it at any time by telling you. When it ends, stop using Slate and remove every copy you have. Sections 4, 5, 6, 9, 10 and 12 continue after it ends.
+
+12. GENERAL
+
+This agreement is the whole agreement between you and Playtime Studio about Slate. If you have a signed employment, contractor or confidentiality agreement with Playtime Studio, that agreement applies as well and prevails where the two conflict. If a court finds part of this agreement unenforceable, the rest stays in effect. A failure by Playtime Studio to enforce a term is not a waiver of it.

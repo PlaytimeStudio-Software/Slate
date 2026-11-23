@@ -6,6 +6,8 @@ Slate is a desktop screenplay editor with a beat board, scene navigation, revisi
 
 Installers are built by the **Build installers** workflow. In the repository's **Actions** tab, open that workflow, select **Run workflow**, and download the artifact for your system when it finishes: an `.exe` setup for Windows, a `.dmg` for macOS, or an `.AppImage` for Linux. Pushing a tag that starts with `v` runs the same build.
 
+The Windows setup shows a welcome page and the license agreement in `build/license.txt`, which must be accepted to install. Its wording and artwork are in `build/installer.nsh`, `build/installerSidebar.bmp`, and `build/installerHeader.bmp`.
+
 The installers are not code-signed, so Windows SmartScreen and macOS Gatekeeper warn on first launch.
 
 ## Run the desktop app from source
