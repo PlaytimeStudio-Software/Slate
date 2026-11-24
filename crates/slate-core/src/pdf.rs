@@ -1,0 +1,114 @@
+use crate::model::*;
+use crate::paginate::{column, paginate};
+
+const FONTS: [&str; 4] = ["Courier", "Courier-Bold", "Courier-Oblique", "Courier-BoldOblique"];
+const COLUMN: f32 = 7.2;
+const LEFT: f32 = 108.0;
+const FIRST_BASELINE: f32 = 710.5;
+
+fn windows_1252(character: char) -> u8 {
+    match character {
+        '€' => 0x80, '‚' => 0x82, 'ƒ' => 0x83, '„' => 0x84, '…' => 0x85, '†' => 0x86, '‡' => 0x87, 'ˆ' => 0x88, '‰' => 0x89,
+        'Š' => 0x8a, '‹' => 0x8b, 'Œ' => 0x8c, 'Ž' => 0x8e, '‘' => 0x91, '’' => 0x92, '“' => 0x93, '”' => 0x94, '•' => 0x95,
+        '–' => 0x96, '—' => 0x97, '˜' => 0x98, '™' => 0x99, 'š' => 0x9a, '›' => 0x9b, 'œ' => 0x9c, 'ž' => 0x9e, 'Ÿ' => 0x9f,
+        other if (other as u32) < 0x80 || (0xa0..=0xff).contains(&(other as u32)) => other as u8,
+        _ => b'?',
+    }
+}
+
+fn text_at(stream: &mut Vec<u8>, font: usize, x: f32, y: f32, text: &str) {
+    stream.extend(format!("BT /F{} 12 Tf {x:.2} {y:.2} Td (", font + 1).bytes());
+    for byte in text.chars().map(windows_1252) {
+        if matches!(byte, b'(' | b')' | b'\\') {
+            stream.push(b'\\');
+        }
+        stream.push(byte);
+    }
+    stream.extend(b") Tj ET\n");
+}
+
+fn centered(stream: &mut Vec<u8>, font: usize, y: f32, text: &str) {
+    text_at(stream, font, 306.0 - text.chars().count() as f32 * COLUMN / 2.0, y, text);
+}
+
+fn title_stream(script: &Script, page: &TitlePage) -> Vec<u8> {
+    let mut stream = Vec::new();
+    let mut y = 540.0;
+    centered(&mut stream, 1, y, &script.title.to_uppercase());
+    y -= 36.0;
+    let credit = if page.credit.is_empty() && !page.author.is_empty() { "Written by" } else { &page.credit };
+    for line in [credit, &page.author].into_iter().chain(page.source.split('\n')) {
+        if !line.trim().is_empty() {
+            centered(&mut stream, 0, y, line);
+            y -= 24.0;
+        }
+    }
+    let draft = if page.draft_date.is_empty() { String::new() } else { format!("Draft date: {}", page.draft_date) };
+    let details: Vec<&str> = page.contact.split('\n').chain([draft.as_str()]).filter(|line| !line.trim().is_empty()).collect();
+    for (row, line) in details.iter().enumerate() {
+        text_at(&mut stream, 0, LEFT, 72.0 + (details.len() - 1 - row) as f32 * 12.0, line);
+    }
+    stream
+}
+
+pub fn export(script: &Script) -> Vec<u8> {
+    let mut streams: Vec<Vec<u8>> = Vec::new();
+    if let Some(page) = &script.title_page {
+        streams.push(title_stream(script, page));
+    }
+    for (position, page) in paginate(script, false).pages.iter().enumerate() {
+        let mut stream = Vec::new();
+        if position > 0 {
+            let label = format!("{}.", page.number);
+            text_at(&mut stream, 0, 540.0 - label.chars().count() as f32 * COLUMN, 750.0, &label);
+        }
+        for entry in &page.entries {
+            let font = usize::from(entry.style.bold) + 2 * usize::from(entry.style.italic);
+            for (offset, line) in entry.lines.iter().enumerate() {
+                let x = LEFT + column(entry, line) as f32 * COLUMN;
+                let y = FIRST_BASELINE - (entry.line - 1 + offset) as f32 * 12.0;
+                text_at(&mut stream, font, x, y, line);
+                if entry.style.underline && !line.is_empty() {
+                    stream.extend(format!("0.6 w {x:.2} {:.2} m {:.2} {:.2} l S\n", y - 1.5, x + line.chars().count() as f32 * COLUMN, y - 1.5).bytes());
+                }
+                if let (0, Some(number)) = (offset, &entry.number) {
+                    text_at(&mut stream, font, LEFT - 5.0 * COLUMN, y, number);
+                }
+            }
+        }
+        streams.push(stream);
+    }
+
+    let mut objects: Vec<Vec<u8>> = Vec::new();
+    let page_ids: Vec<usize> = (0..streams.len()).map(|page| 3 + FONTS.len() + page * 2).collect();
+    objects.push(b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
+    let kids = page_ids.iter().map(|id| format!("{id} 0 R")).collect::<Vec<_>>().join(" ");
+    objects.push(format!("<< /Type /Pages /Kids [{kids}] /Count {} >>", streams.len()).into_bytes());
+    for font in FONTS {
+        objects.push(format!("<< /Type /Font /Subtype /Type1 /BaseFont /{font} /Encoding /WinAnsiEncoding >>").into_bytes());
+    }
+    let resources = (0..FONTS.len()).map(|font| format!("/F{} {} 0 R", font + 1, font + 3)).collect::<Vec<_>>().join(" ");
+    for (page, stream) in streams.iter().enumerate() {
+        objects.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << {resources} >> >> /Contents {} 0 R >>", page_ids[page] + 1).into_bytes());
+        let mut content = format!("<< /Length {} >>\nstream\n", stream.len()).into_bytes();
+        content.extend(stream);
+        content.extend(b"endstream");
+        objects.push(content);
+    }
+
+    let mut output = b"%PDF-1.4\n".to_vec();
+    let mut offsets = Vec::new();
+    for (index, object) in objects.iter().enumerate() {
+        offsets.push(output.len());
+        output.extend(format!("{} 0 obj\n", index + 1).bytes());
+        output.extend(object);
+        output.extend(b"\nendobj\n");
+    }
+    let xref = output.len();
+    output.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).bytes());
+    for offset in offsets {
+        output.extend(format!("{offset:010} 00000 n \n").bytes());
+    }
+    output.extend(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).bytes());
+    output
+}

@@ -1,0 +1,293 @@
+use crate::editor::{Editor, Pos};
+use eframe::egui::{self, Align2, Color32, FontFamily, FontId, Key, Pos2, Rect, Sense, Stroke, Vec2};
+use slate_core::model::Style;
+use slate_core::paginate::{column, paginate, Pagination};
+
+const PAGE_INCHES: Vec2 = Vec2::new(8.5, 11.0);
+const LEFT_MARGIN: f32 = 1.5;
+const TOP_MARGIN: f32 = 1.0;
+const GAP: f32 = 22.0;
+
+pub struct Line {
+    pub page: usize,
+    pub row: usize,
+    pub column: usize,
+    pub block: Option<usize>,
+    pub start: usize,
+    pub text: String,
+    pub style: Style,
+    pub number: Option<String>,
+}
+
+#[derive(Default)]
+pub struct Layout {
+    revision: Option<u64>,
+    pub pagination: Pagination,
+    pub lines: Vec<Line>,
+}
+
+impl Layout {
+    pub fn refresh(&mut self, editor: &Editor) {
+        if self.revision == Some(editor.revision) {
+            return;
+        }
+        self.revision = Some(editor.revision);
+        self.pagination = paginate(&editor.script, false);
+        self.lines.clear();
+        for (page, contents) in self.pagination.pages.iter().enumerate() {
+            for entry in &contents.entries {
+                for (offset, text) in entry.lines.iter().enumerate() {
+                    self.lines.push(Line {
+                        page,
+                        row: entry.line - 1 + offset,
+                        column: column(entry, text),
+                        block: entry.index,
+                        start: entry.starts[offset],
+                        text: text.clone(),
+                        style: entry.style,
+                        number: entry.number.clone().filter(|_| offset == 0),
+                    });
+                }
+            }
+        }
+    }
+
+    fn line_of(&self, position: Pos) -> Option<usize> {
+        let mut found = None;
+        for (index, line) in self.lines.iter().enumerate() {
+            if line.block == Some(position.block) && (found.is_none() || line.start <= position.offset) {
+                found = Some(index);
+            }
+        }
+        found
+    }
+
+    fn cell(&self, position: Pos) -> Option<(usize, usize, usize)> {
+        let line = &self.lines[self.line_of(position)?];
+        let within = position.offset.saturating_sub(line.start).min(line.text.chars().count());
+        Some((line.page, line.row, line.column + within))
+    }
+
+    fn position_in(&self, index: usize, column: usize) -> Pos {
+        let line = &self.lines[index];
+        let within = column.saturating_sub(line.column).min(line.text.chars().count());
+        Pos { block: line.block.unwrap_or(0), offset: line.start + within }
+    }
+
+    fn vertical(&self, from: Pos, column: usize, down: bool) -> Option<Pos> {
+        let mut index = self.line_of(from)?;
+        loop {
+            index = if down { index + 1 } else { index.checked_sub(1)? };
+            let line = self.lines.get(index)?;
+            if line.block.is_some() {
+                return Some(self.position_in(index, column));
+            }
+        }
+    }
+
+    fn hit(&self, page: usize, row: f32, column: f32) -> Option<Pos> {
+        let candidates = self.lines.iter().enumerate().filter(|(_, line)| line.page == page && line.block.is_some());
+        let (index, _) = candidates.min_by(|(_, left), (_, right)| {
+            let score = |line: &Line| {
+                let end = (line.column + line.text.chars().count()) as f32;
+                let aside = if column < line.column as f32 { line.column as f32 - column } else { (column - end).max(0.0) };
+                (line.row as f32 + 0.5 - row).abs() * 1000.0 + aside
+            };
+            score(left).total_cmp(&score(right))
+        })?;
+        Some(self.position_in(index, column.round().max(0.0) as usize))
+    }
+
+    pub fn page_of(&self, block: usize) -> &str {
+        self.pagination.page_by_block.get(block).map_or("1", String::as_str)
+    }
+}
+
+pub struct Palette {
+    pub field: Color32,
+    pub paper: Color32,
+    pub ink: Color32,
+    pub selection: Color32,
+    pub shadow: Color32,
+}
+
+#[derive(Default)]
+pub struct PageView {
+    pub layout: Layout,
+    pub reveal: bool,
+    pub focus: bool,
+    pub width: f32,
+    goal: Option<usize>,
+    id: Option<egui::Id>,
+}
+
+fn family(style: &Style) -> FontFamily {
+    FontFamily::Name(match (style.bold, style.italic) {
+        (false, false) => "script",
+        (true, false) => "script-bold",
+        (false, true) => "script-italic",
+        (true, true) => "script-bold-italic",
+    }.into())
+}
+
+impl PageView {
+    pub fn focused() -> Self {
+        Self { focus: true, ..Self::default() }
+    }
+
+    pub fn fit_zoom(available: f32) -> f32 {
+        ((available - 48.0) / (PAGE_INCHES.x * 96.0)).clamp(0.5, 2.0)
+    }
+
+    pub fn has_focus(&self, ui: &egui::Ui) -> bool {
+        ui.memory(|memory| memory.focused().is_some_and(|id| Some(id) == self.id))
+    }
+
+    fn keys(&mut self, ui: &egui::Ui, editor: &mut Editor) {
+        let events = ui.input(|input| input.events.clone());
+        for event in events {
+            match event {
+                egui::Event::Text(text) => editor.insert(&text),
+                egui::Event::Paste(text) => editor.insert(&text),
+                egui::Event::Copy => ui.ctx().copy_text(editor.selected_text()),
+                egui::Event::Cut => {
+                    ui.ctx().copy_text(editor.selected_text());
+                    editor.erase(false);
+                }
+                egui::Event::Key { key, pressed: true, modifiers, .. } => {
+                    let keep_goal = matches!(key, Key::ArrowUp | Key::ArrowDown);
+                    match key {
+                        Key::Enter if modifiers.shift => editor.line_break(),
+                        Key::Enter => editor.enter(),
+                        Key::Tab => editor.tab(modifiers.shift),
+                        Key::Backspace => editor.erase(false),
+                        Key::Delete => editor.erase(true),
+                        Key::ArrowLeft => editor.move_horizontal(false, modifiers.shift),
+                        Key::ArrowRight => editor.move_horizontal(true, modifiers.shift),
+                        Key::ArrowUp | Key::ArrowDown => {
+                            self.layout.refresh(editor);
+                            let column = self.goal.or_else(|| self.layout.cell(editor.caret).map(|cell| cell.2)).unwrap_or(0);
+                            self.goal = Some(column);
+                            if let Some(target) = self.layout.vertical(editor.caret, column, key == Key::ArrowDown) {
+                                editor.set_caret(target, modifiers.shift);
+                            }
+                        }
+                        Key::Home | Key::End => {
+                            self.layout.refresh(editor);
+                            if let Some(index) = self.layout.line_of(editor.caret) {
+                                let column = if key == Key::Home { 0 } else { usize::MAX / 2 };
+                                editor.set_caret(self.layout.position_in(index, column), modifiers.shift);
+                            }
+                        }
+                        _ => continue,
+                    }
+                    if !keep_goal {
+                        self.goal = None;
+                    }
+                    self.reveal = true;
+                    continue;
+                }
+                _ => continue,
+            }
+            self.goal = None;
+            self.reveal = true;
+        }
+    }
+
+    pub fn show(&mut self, ui: &mut egui::Ui, editor: &mut Editor, zoom: f32, palette: &Palette) {
+        let inch = 96.0 * zoom;
+        let cell = Vec2::new(inch / 10.0, inch / 6.0);
+        let page_size = PAGE_INCHES * inch;
+        let id = ui.scope_id().with("pages");
+        self.id = Some(id);
+        self.width = ui.available_width();
+        ui.painter().rect_filled(ui.max_rect(), 0.0, palette.field);
+        egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
+            self.layout.refresh(editor);
+            let count = self.layout.pagination.pages.len();
+            let content = Vec2::new(page_size.x + 48.0, count as f32 * (page_size.y + GAP) + GAP);
+            let (area, _) = ui.allocate_exact_size(Vec2::new(content.x.max(ui.available_width()), content.y), Sense::hover());
+            let response = ui.interact(area, id, Sense::click_and_drag());
+            let left = area.center().x - page_size.x / 2.0;
+            let page_rect = |page: usize| Rect::from_min_size(Pos2::new(left, area.top() + GAP + page as f32 * (page_size.y + GAP)), page_size);
+            let origin = |page: usize| page_rect(page).min + Vec2::new(LEFT_MARGIN, TOP_MARGIN) * inch;
+
+            if response.clicked() || response.drag_started() || self.focus {
+                response.request_focus();
+                self.focus = false;
+            }
+            if let (true, Some(pointer)) = (response.is_pointer_button_down_on(), response.interact_pointer_pos()) {
+                let page = (((pointer.y - area.top() - GAP / 2.0) / (page_size.y + GAP)).floor().max(0.0) as usize).min(count - 1);
+                let local = pointer - origin(page);
+                if let Some(target) = self.layout.hit(page, local.y / cell.y, local.x / cell.x) {
+                    let extend = response.dragged() && !response.drag_started() || ui.input(|input| input.modifiers.shift);
+                    editor.set_caret(target, extend);
+                    self.goal = None;
+                }
+            }
+            if response.has_focus() {
+                ui.memory_mut(|memory| memory.set_focus_lock_filter(id, egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: false }));
+                self.keys(ui, editor);
+                self.layout.refresh(editor);
+            }
+
+            let painter = ui.painter();
+            let font_size = inch / 6.0;
+            let selection = editor.selection();
+            for page in 0..self.layout.pagination.pages.len() {
+                let rect = page_rect(page);
+                if !ui.is_rect_visible(rect.expand(8.0)) {
+                    continue;
+                }
+                painter.rect_filled(rect.translate(Vec2::new(0.0, 2.0)).expand(1.5), 2.0, palette.shadow);
+                painter.rect_filled(rect, 0.0, palette.paper);
+                if page > 0 {
+                    let label = format!("{}.", self.layout.pagination.pages[page].number);
+                    painter.text(rect.min + Vec2::new(7.5, 0.5) * inch, Align2::RIGHT_TOP, label, FontId::new(font_size, family(&Style::default())), palette.ink);
+                }
+            }
+            for line in &self.layout.lines {
+                let at = origin(line.page) + Vec2::new(line.column as f32 * cell.x, line.row as f32 * cell.y);
+                let width = line.text.chars().count();
+                let rect = Rect::from_min_size(at, Vec2::new(width as f32 * cell.x, cell.y));
+                if !ui.is_rect_visible(rect.expand(cell.y)) {
+                    continue;
+                }
+                if let (Some((from, to)), Some(block)) = (selection, line.block) {
+                    let first = if block > from.block { 0 } else { from.offset };
+                    let last = if block < to.block { usize::MAX } else { to.offset };
+                    let begin = first.saturating_sub(line.start).min(width);
+                    let end = if last == usize::MAX { width + 1 } else { last.saturating_sub(line.start).min(width) };
+                    if (from.block..=to.block).contains(&block) && last >= line.start && end > begin {
+                        let highlight = Rect::from_min_size(at + Vec2::new(begin as f32 * cell.x, 0.0), Vec2::new((end - begin) as f32 * cell.x, cell.y));
+                        painter.rect_filled(highlight, 0.0, palette.selection);
+                    }
+                }
+                let galley = painter.layout_no_wrap(line.text.clone(), FontId::new(font_size, family(&line.style)), palette.ink);
+                let baseline = at + Vec2::new(0.0, (cell.y - galley.size().y) / 2.0);
+                painter.galley(baseline, galley, palette.ink);
+                if line.style.underline && width > 0 {
+                    painter.hline(rect.x_range(), rect.bottom() - 1.0, Stroke::new(1.0, palette.ink));
+                }
+                if let Some(number) = &line.number {
+                    painter.text(origin(line.page) + Vec2::new(-0.3 * inch, line.row as f32 * cell.y), Align2::RIGHT_TOP, number, FontId::new(font_size, family(&line.style)), palette.ink);
+                }
+            }
+            if let Some((page, row, column)) = self.layout.cell(editor.caret) {
+                let top = origin(page) + Vec2::new(column as f32 * cell.x, row as f32 * cell.y);
+                let caret = Rect::from_min_size(top, Vec2::new(1.5, cell.y));
+                let blink = ui.input(|input| input.time) % 1.0 < 0.6;
+                if response.has_focus() && (blink || self.reveal) {
+                    painter.rect_filled(caret, 0.0, palette.ink);
+                }
+                if response.has_focus() {
+                    ui.ctx().request_repaint_after_secs(0.3);
+                }
+                if self.reveal {
+                    ui.scroll_to_rect(caret.expand2(Vec2::new(cell.x * 4.0, cell.y * 3.0)), None);
+                    self.reveal = false;
+                }
+            }
+        });
+    }
+}

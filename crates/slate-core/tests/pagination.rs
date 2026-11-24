@@ -1,0 +1,97 @@
+use slate_core::layout::{auto_contd, Align, PAGE_LINES};
+use slate_core::model::*;
+use slate_core::paginate::{paginate, plain_text, Dual};
+use slate_core::{fountain, pdf, Script};
+use std::fs;
+
+fn fixture(name: &str) -> String {
+    fs::read_to_string(format!("{}/../../tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+}
+
+fn long() -> Script {
+    fountain::parse(&fixture("long.fountain"), "Imported")
+}
+
+fn script(blocks: &[(&str, &str)]) -> Script {
+    Script { title: "Test".into(), blocks: blocks.iter().map(|(kind, text)| Block::new(kind, text)).collect(), ..Script::default() }
+}
+
+fn render(script: &Script) -> String {
+    paginate(script, false).pages.iter().map(|page| {
+        let mut lines: Vec<String> = Vec::new();
+        for entry in &page.entries {
+            while lines.len() < entry.line - 1 {
+                lines.push(String::new());
+            }
+            for line in &entry.lines {
+                let extra = entry.settings.width.saturating_sub(line.chars().count());
+                let pad = if entry.settings.align == Align::Right { extra } else { 0 };
+                lines.push(" ".repeat(entry.settings.indent + pad) + line);
+            }
+        }
+        format!("=== PAGE {} ({} lines) ===\n{}\n", page.number, lines.len(), lines.join("\n"))
+    }).collect::<Vec<_>>().join("\n")
+}
+
+#[test]
+fn pagination_matches_the_golden_file() {
+    assert_eq!(render(&long()), fixture("long.golden.txt"));
+}
+
+#[test]
+fn page_breaks_report_where_a_split_speech_continues() {
+    let script = long();
+    let result = paginate(&script, false);
+    assert_eq!(result.breaks.len(), result.pages.len() - 1);
+    let split = result.breaks.iter().find(|item| item.more).unwrap();
+    assert_eq!(split.contd, "TOM (CONT'D)");
+    let page = result.pages.iter().find(|page| page.number == split.number).unwrap();
+    let continued = page.entries.iter().find(|entry| entry.index == Some(split.index)).unwrap();
+    let rest: String = script.blocks[split.index].text.chars().skip(split.offset).collect();
+    assert!(rest.starts_with(&continued.lines[0]));
+    for item in &result.breaks {
+        let position = result.pages.iter().position(|page| page.number == item.number).unwrap();
+        assert_eq!(item.fill, PAGE_LINES as isize - result.pages[position - 1].used as isize);
+    }
+}
+
+#[test]
+fn a_character_who_speaks_again_in_the_same_scene_is_marked_continued() {
+    let script = script(&[
+        (SCENE_HEADING, "INT. ROOM - DAY"), (CHARACTER, "TOM"), (DIALOGUE, "One."), (ACTION, "He waits."),
+        (CHARACTER, "TOM"), (DIALOGUE, "Two."), (CHARACTER, "ELLIS"), (DIALOGUE, "Three."),
+        (SCENE_HEADING, "INT. HALL - DAY"), (CHARACTER, "ELLIS"), (DIALOGUE, "Four."),
+    ]);
+    assert_eq!([1, 4, 6, 9].map(|index| auto_contd(&script, index)), [false, true, false, false]);
+    assert!(plain_text(&script).contains("TOM (CONT'D)\n          Two."));
+}
+
+#[test]
+fn dual_dialogue_prints_side_by_side() {
+    let mut script = script(&[(CHARACTER, "TOM"), (DIALOGUE, "Left line."), (CHARACTER, "ELLIS"), (PARENTHETICAL, "(low)"), (DIALOGUE, "Right line."), (ACTION, "They stop.")]);
+    script.blocks[2].dual = true;
+    assert_eq!(plain_text(&script).split('\n').collect::<Vec<_>>(), vec![
+        "        TOM                             ELLIS",
+        "Left line.                          (low)",
+        "                                Right line.",
+        "",
+        "They stop.",
+    ]);
+    assert_eq!(paginate(&script, false).duals, vec![Dual { start: 2, end: 4, left_lines: 3, right_lines: 4 }]);
+}
+
+#[test]
+fn a_parenthetical_inside_a_speech_follows_the_dialogue_without_a_blank_line() {
+    let script = script(&[(CHARACTER, "TOM"), (DIALOGUE, "One."), (PARENTHETICAL, "(beat)"), (DIALOGUE, "Two.")]);
+    assert_eq!(plain_text(&script).split('\n').map(str::trim).collect::<Vec<_>>(), vec!["TOM", "One.", "(beat)", "Two."]);
+}
+
+#[test]
+fn pdf_export_has_one_page_object_per_page() {
+    let script = long();
+    let bytes = pdf::export(&script);
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(text.starts_with("%PDF-1.4"));
+    assert_eq!(text.matches("/Type /Page ").count(), paginate(&script, false).pages.len());
+    assert!(text.contains("(TOM \\(CONT'D\\)) Tj"));
+}

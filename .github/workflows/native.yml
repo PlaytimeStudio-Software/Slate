@@ -1,0 +1,34 @@
+name: Build native app
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'native-v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - run: cargo test --workspace
+      - run: cargo build --release -p slate
+      - name: Build Windows setup
+        if: runner.os == 'Windows'
+        run: |
+          New-Item -ItemType Directory -Force release | Out-Null
+          makensis build\native.nsi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: slate-native-${{ matrix.os }}
+          path: |
+            release/*.exe
+            target/release/slate
+          if-no-files-found: error

@@ -2,7 +2,30 @@
 
 Slate is a desktop screenplay editor with a beat board, scene navigation, revision tracking, production reports, and FDX, Fountain, and PDF tools. It installs on Windows, macOS, and Linux.
 
-## Install
+## Native app (Rust)
+
+Slate is being rewritten as a fully native Rust application with no web technology. The workspace is in `crates/`:
+
+- `crates/slate-core`: the script model, screenplay layout, pagination, Fountain and Final Draft import and export, and PDF export.
+- `crates/slate-app`: the desktop application.
+
+Install Rust, then:
+
+```sh
+cargo run --release -p slate
+```
+
+```sh
+cargo test --workspace
+```
+
+The **Build native app** workflow builds it for Windows, macOS, and Linux. On Windows it also produces a setup program with the license agreement from `build/native.nsi`.
+
+Scripts are saved as `.slate` files and the app reopens the last draft when it starts. `ROADMAP.md` lists what the native app does today and what is still to be ported.
+
+The sections below describe the earlier Electron app, which stays in the repository until the native app covers the same features.
+
+## Legacy app: install
 
 Installers are built by the **Build installers** workflow. In the repository's **Actions** tab, open that workflow, select **Run workflow**, and download the artifact for your system when it finishes: an `.exe` setup for Windows, a `.dmg` for macOS, or an `.AppImage` for Linux. Pushing a tag that starts with `v` runs the same build.
 
@@ -10,7 +33,7 @@ The Windows setup shows a welcome page and the license agreement in `build/licen
 
 The installers are not code-signed, so Windows SmartScreen and macOS Gatekeeper warn on first launch.
 
-## Run from source
+## Legacy app: run from source
 
 Install Node.js 24 or newer, then:
 
@@ -26,7 +49,7 @@ To build an installer for the system you are on, run `npm run installer`. The re
 
 Drafts are stored in the app's own data on your computer.
 
-## Test
+## Legacy app: test
 
 ```sh
 npm test

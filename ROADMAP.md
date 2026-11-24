@@ -1,5 +1,30 @@
 # Slate roadmap: toward a Final Draft-class screenwriting app
 
+## Native Rust rewrite
+
+Slate is being rewritten as a fully native Rust application (egui for the interface, no HTML). The Electron app described in the rest of this document is the reference for behavior and stays in the repository until the native app matches it.
+
+### Done in the native app
+
+- Script engine in `crates/slate-core`: model, layout table, pagination with (MORE)/(CONT'D), automatic (CONT'D), side-by-side dual dialogue, Fountain and Final Draft import and export, plain text and PDF export. It passes the same fixtures and pagination golden file as the JavaScript engine.
+- Desktop app in `crates/slate-app`: pages drawn in Courier Prime with page gaps and numbers, typing with caret and selection across paragraphs, the Tab and Enter element flow, element shortcuts, bold/italic/underline per paragraph, grouped undo and redo, copy/cut/paste, the tabbed ribbon, Navigator with scene lengths, project notes, status bar with zoom and fit width, light and dark themes, the welcome window with recent scripts, title page editing.
+- Files: open and save `.slate` files through native dialogs, open `.fdx`, `.fountain` and `.txt`, export FDX, Fountain, plain text and PDF, and reopen the last draft at launch.
+- Windows setup with the license agreement (`build/native.nsi`).
+
+### Still to port
+
+| Area | Missing in the native app |
+|---|---|
+| Typing aids | Suggestions for names, locations, times and transitions; element picker on an empty line; typing options (curly quotes, dashes) |
+| Editing | Inline bold/italic within a paragraph, find and replace, spelling, custom elements, alternate dialogue, input-method (IME) composition |
+| Story tools | Beat board, outline, structure and connection views, scene reorder |
+| Production | Revisions, track changes, scene numbering and locks, omitted scenes, tags, breakdowns, reports |
+| Files | PDF import, RTF and HTML export, `.slate` and `.fdx` file association, icons in the ribbon and on the program file |
+| Platform | macOS app bundle and Linux package, printing directly (PDF export is the print path), code signing |
+| Other | Statistics view, read aloud, sprint timer, collaboration, paragraph-anchored notes |
+
+The phases below remain the order of work; each is now carried out in the native app.
+
 ## Context
 
 Slate is a desktop screenplay editor (vanilla JS in an Electron shell, ~3,000 lines) that installs and runs with no browser and no server. Source for a hosted collaboration server is kept in `worker/`. The goal is a tool that does what Final Draft does and produces the same industry-standard pages, in a window arranged the way Final Draft users expect (ribbon, page on a grey field, status bar) but drawn in Slate's own modern style.
