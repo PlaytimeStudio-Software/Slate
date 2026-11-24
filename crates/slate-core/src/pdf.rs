@@ -50,16 +50,67 @@ fn title_stream(script: &Script, page: &TitlePage, height: f32) -> Vec<u8> {
     stream
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Options {
+    pub watermark: String,
+    pub header: String,
+    pub footer: String,
+    pub first_page: usize,
+    pub last_page: usize,
+    pub revision_colors: bool,
+    pub title_page: bool,
+}
+
 pub fn export(script: &Script) -> Vec<u8> {
+    export_with(script, &Options { title_page: true, ..Options::default() })
+}
+
+fn escape_into(stream: &mut Vec<u8>, text: &str) {
+    for byte in text.chars().map(windows_1252) {
+        if matches!(byte, b'(' | b')' | b'\\') {
+            stream.push(b'\\');
+        }
+        stream.push(byte);
+    }
+}
+
+pub fn export_with(script: &Script, options: &Options) -> Vec<u8> {
     let (width, height) = script.options.page.inches();
     let (width, height) = (width * 72.0, height * 72.0);
     let first_baseline = height - 81.5;
     let mut streams: Vec<Vec<u8>> = Vec::new();
-    if let Some(page) = &script.title_page {
+    if let (Some(page), true) = (&script.title_page, options.title_page) {
         streams.push(title_stream(script, page, height));
     }
+    let latest = script.revisions.len().checked_sub(1);
     for (position, page) in paginate(script, false).pages.iter().enumerate() {
+        let number = position + 1;
+        if (options.first_page > 0 && number < options.first_page) || (options.last_page > 0 && number > options.last_page) {
+            continue;
+        }
         let mut stream = Vec::new();
+        let revised = latest.filter(|latest| page.entries.iter().any(|entry| entry.revision == Some(*latest)));
+        if let (Some(set), true) = (revised, options.revision_colors) {
+            let [red, green, blue] = crate::production::PAPER[script.revisions[set].color % crate::production::PAPER.len()];
+            stream.extend(format!("{:.3} {:.3} {:.3} rg 0 0 {width:.0} {height:.0} re f 0 g\n", f32::from(red) / 255.0, f32::from(green) / 255.0, f32::from(blue) / 255.0).bytes());
+        }
+        if !options.watermark.is_empty() {
+            stream.extend(format!("BT /F2 64 Tf 0.85 g 0.7071 0.7071 -0.7071 0.7071 {:.1} {:.1} Tm (", width * 0.18, height * 0.3).bytes());
+            escape_into(&mut stream, &options.watermark);
+            stream.extend(b") Tj ET 0 g\n");
+        }
+        let mut header = options.header.clone();
+        if let Some(set) = revised {
+            let revision = &script.revisions[set];
+            let note = format!("{} {}", revision.name, revision.date).trim().to_string();
+            header = [header, note].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("  ");
+        }
+        if !header.is_empty() {
+            text_at(&mut stream, 0, LEFT, height - 42.0, &header);
+        }
+        if !options.footer.is_empty() {
+            text_at(&mut stream, 0, LEFT, 36.0, &options.footer);
+        }
         if position > 0 {
             let label = format!("{}.", page.number);
             text_at(&mut stream, 0, LEFT + 432.0 - label.chars().count() as f32 * COLUMN, height - 42.0, &label);
@@ -89,6 +140,10 @@ pub fn export(script: &Script) -> Vec<u8> {
                 }
                 if let (0, Some(number)) = (offset, &entry.number) {
                     text_at(&mut stream, 0, LEFT - 5.0 * COLUMN, y, number);
+                    text_at(&mut stream, 0, LEFT + 61.0 * COLUMN, y, number);
+                }
+                if entry.revision.is_some() {
+                    text_at(&mut stream, 0, LEFT + 64.0 * COLUMN, y, "*");
                 }
             }
         }

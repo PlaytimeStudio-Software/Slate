@@ -215,3 +215,13 @@ fn every_paragraph_and_beat_gets_its_own_id() {
     assert_eq!(ids.len(), 3);
     assert!(!ids.contains(&0));
 }
+
+#[test]
+fn revisions_survive_final_draft() {
+    let mut script = fountain::parse(&fixture("sample.fountain"), "Imported");
+    script.revisions.push(slate_core::model::RevisionSet { name: "Blue Revision".into(), color: 1, date: String::new() });
+    script.blocks[1].revision = Some(0);
+    let again = fdx::parse(&fdx::format(&script), "Imported").unwrap();
+    assert_eq!(again.revisions, script.revisions);
+    assert_eq!(again.blocks.iter().map(|block| block.revision).collect::<Vec<_>>(), script.blocks.iter().filter(|block| !block.page_break).map(|block| block.revision).collect::<Vec<_>>());
+}

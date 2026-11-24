@@ -11,6 +11,7 @@ pub struct Entry {
     pub starts: Vec<usize>,
     pub line: usize,
     pub number: Option<String>,
+    pub revision: Option<usize>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -49,6 +50,8 @@ pub struct Pagination {
 
 struct Builder {
     lines: usize,
+    locked: bool,
+    base: String,
     pages: Vec<Page>,
     breaks: Vec<Break>,
 }
@@ -63,8 +66,14 @@ impl Builder {
     }
 
     fn add_page(&mut self, at: Option<(usize, usize, bool, String)>) {
+        let label = if self.locked { Some(crate::production::next_page_label(&self.base)) } else { None };
+        self.add_labeled_page(at, label);
+    }
+
+    fn add_labeled_page(&mut self, at: Option<(usize, usize, bool, String)>, label: Option<String>) {
         let fill = self.room();
-        let number = (self.pages.len() + 1).to_string();
+        let number = label.unwrap_or_else(|| (self.pages.len() + 1).to_string());
+        self.base = number.clone();
         self.pages.push(Page { number: number.clone(), used: 0, entries: Vec::new() });
         if let Some((index, offset, more, contd)) = at {
             self.breaks.push(Break { index, offset, more, contd, fill, number });
@@ -82,11 +91,14 @@ impl Builder {
 fn cue(lines: Vec<String>) -> Entry {
     let count = lines.len();
     let styles = lines.iter().map(|line| vec![Style::default(); line.chars().count()]).collect();
-    Entry { index: None, kind: CHARACTER.to_string(), settings: screenplay_settings(CHARACTER, false), styles, lines, starts: vec![0; count], line: 0, number: None }
+    Entry { index: None, kind: CHARACTER.to_string(), settings: screenplay_settings(CHARACTER, false), styles, lines, starts: vec![0; count], line: 0, number: None, revision: None }
 }
 
 fn displayed(script: &Script, index: usize) -> (String, String) {
     let block = &script.blocks[index];
+    if block.omitted && block.kind == SCENE_HEADING {
+        return ("OMITTED".to_string(), "OMITTED".to_string());
+    }
     let upper = if script.shows_capitals(block) { block.text.to_uppercase() } else { block.text.clone() };
     let shown = if auto_contd(script, index) { format!("{upper} (CONT'D)") } else { upper.clone() };
     (upper, shown)
@@ -111,7 +123,8 @@ fn block_entry(script: &Script, index: usize) -> Entry {
         starts: rows.iter().map(|row| row.start).collect(),
         lines: rows.into_iter().map(|row| row.text).collect(),
         line: 0,
-        number: if block.kind == SCENE_HEADING { block.scene_number.clone() } else { None },
+        number: None,
+        revision: block.revision,
     }
 }
 
@@ -128,7 +141,10 @@ fn strip_contd(cue: &str) -> String {
 pub fn paginate(script: &Script, include_outline: bool) -> Pagination {
     let blocks = &script.blocks;
     let lines = script.options.page.lines();
-    let mut builder = Builder { lines, pages: vec![Page { number: "1".to_string(), used: 0, entries: Vec::new() }], breaks: Vec::new() };
+    let labels = crate::production::scene_labels(script);
+    let locks: std::collections::HashMap<(u32, usize), String> = script.locked_pages.iter().map(|(label, id, offset)| ((*id, *offset), label.clone())).collect();
+    let mut omitted = false;
+    let mut builder = Builder { lines, locked: !locks.is_empty(), base: "1".to_string(), pages: vec![Page { number: "1".to_string(), used: 0, entries: Vec::new() }], breaks: Vec::new() };
     let mut page_by_block = vec![String::new(); blocks.len()];
     let mut duals = Vec::new();
     let mut grouped_until = 0;
@@ -136,9 +152,23 @@ pub fn paginate(script: &Script, include_outline: bool) -> Pagination {
 
     for index in 0..blocks.len() {
         let block = &blocks[index];
+        if block.kind == SCENE_HEADING {
+            omitted = block.omitted;
+        } else if omitted {
+            page_by_block[index] = builder.page().number.clone();
+            continue;
+        }
         if index < grouped_until {
             page_by_block[index] = builder.page().number.clone();
             continue;
+        }
+        if let Some(label) = locks.get(&(block.id, 0)).filter(|label| **label != builder.page().number) {
+            if builder.page().entries.is_empty() {
+                builder.page().number = label.clone();
+                builder.base = label.clone();
+            } else {
+                builder.add_labeled_page(Some((index, 0, false, String::new())), Some(label.clone()));
+            }
         }
         if block.kind == CHARACTER && dual_role(script, index) == Some(DualRole::Left) {
             let middle = speech_end(script, index);
@@ -180,6 +210,7 @@ pub fn paginate(script: &Script, include_outline: bool) -> Pagination {
             continue;
         }
         let mut entry = block_entry(script, index);
+        entry.number = labels[index].clone();
         let settings = entry.settings;
         let splittable = displayed(script, index).1.chars().count() == block.len();
         let next_kind = blocks.get(index + 1).map(|next| next.kind.as_str());
@@ -212,7 +243,12 @@ pub fn paginate(script: &Script, include_outline: bool) -> Pagination {
                 builder.add(cue(vec!["(MORE)".to_string()]), 0);
             }
             let contd = speech.as_ref().map(|name| format!("{name} (CONT'D)")).unwrap_or_default();
-            builder.add_page(Some((index, if splittable { entry.starts[0] } else { 0 }, more, contd.clone())));
+            let offset = if splittable { entry.starts[0] } else { 0 };
+            let at = Some((index, offset, more, contd.clone()));
+            match locks.get(&(block.id, offset)) {
+                Some(label) => builder.add_labeled_page(at, Some(label.clone())),
+                None => builder.add_page(at),
+            }
             if speech.is_some() {
                 builder.add(cue(wrap_rows(&contd, 34).into_iter().map(|row| row.text).collect()), 0);
             }

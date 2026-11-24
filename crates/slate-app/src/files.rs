@@ -179,8 +179,8 @@ pub fn age(seconds: u64) -> String {
     format!("{amount} {unit}{} ago", if amount == 1 { "" } else { "s" })
 }
 
-pub fn print(script: &Script) -> Result<(), String> {
+pub fn print(script: &Script, options: &pdf::Options) -> Result<(), String> {
     let path = std::env::temp_dir().join(format!("{} (print).pdf", file_name(&script.title)));
-    fs::write(&path, pdf::export(script)).map_err(|error| error.to_string())?;
+    fs::write(&path, pdf::export_with(script, options)).map_err(|error| error.to_string())?;
     open::that_detached(&path).map_err(|error| error.to_string())
 }

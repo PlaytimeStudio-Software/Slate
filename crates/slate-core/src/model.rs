@@ -85,6 +85,10 @@ pub struct Block {
     pub summary: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<[u8; 3]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revision: Option<usize>,
+    #[serde(skip_serializing_if = "is_false")]
+    pub omitted: bool,
 }
 
 fn is_zero(value: &u32) -> bool {
@@ -286,12 +290,31 @@ pub struct ScriptOptions {
     pub auto_contd: bool,
     pub page: PageSize,
     pub format: Format,
+    pub scene_numbers: bool,
+    pub scenes_locked: bool,
+    pub marking: Option<usize>,
 }
 
 impl Default for ScriptOptions {
     fn default() -> Self {
-        Self { auto_contd: true, page: PageSize::Letter, format: Format::Screenplay }
+        Self { auto_contd: true, page: PageSize::Letter, format: Format::Screenplay, scene_numbers: false, scenes_locked: false, marking: None }
     }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RevisionSet {
+    pub name: String,
+    pub color: usize,
+    pub date: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Tag {
+    pub category: String,
+    pub name: String,
+    pub block: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -311,6 +334,12 @@ pub struct Script {
     pub dictionary: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub acts: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub revisions: Vec<RevisionSet>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<Tag>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub locked_pages: Vec<(String, u32, usize)>,
 }
 
 pub struct Scene {

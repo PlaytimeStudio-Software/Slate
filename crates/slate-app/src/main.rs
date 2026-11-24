@@ -15,12 +15,13 @@ use files::{Session, Settings};
 use icons::Icon;
 use slate_core::model::*;
 use slate_core::paginate::scene_eighths;
+use slate_core::production::{self, CATEGORIES, REVISION_COLORS};
 use slate_core::{Script, TitlePage};
 use std::path::PathBuf;
 use std::sync::Arc;
 use view::{PageView, Palette};
 
-const TABS: [&str; 8] = ["Home", "File", "Edit", "Insert", "View", "Format", "Tools", "Help"];
+const TABS: [&str; 9] = ["Home", "File", "Edit", "Insert", "View", "Format", "Tools", "Production", "Help"];
 const SYMBOLS: [&str; 30] = ["©", "®", "™", "•", "—", "–", "…", "§", "¶", "†", "‡", "°", "±", "×", "÷", "½", "¼", "¾", "€", "£", "¥", "¢", "“", "”", "‘", "’", "«", "»", "♪", "♥"];
 const SHORTCUTS: [(&str, &str); 21] = [
     ("Tab", "Move to the element that usually comes next, or accept a suggestion"),
@@ -73,6 +74,13 @@ enum Action {
     Typewriter,
     Mode(story::Mode),
     Split,
+    Marking,
+    ClearMarks,
+    SceneNumbers,
+    LockScenes,
+    LockPages,
+    Omit,
+    Compare,
     Find,
     Show(Modal),
 }
@@ -96,6 +104,11 @@ enum Modal {
     Alternates,
     Symbols,
     Templates,
+    Revisions,
+    Tag,
+    Reports,
+    Compare,
+    PdfOptions(bool),
     Statistics,
     ReadAloud,
     Sprint,
@@ -130,6 +143,12 @@ struct App {
     mode: story::Mode,
     split: bool,
     story: story::Story,
+    revision_draft: slate_core::model::RevisionSet,
+    tag_category: usize,
+    report: usize,
+    differences: Vec<slate_core::production::Difference>,
+    compared: String,
+    pdf: slate_core::pdf::Options,
 }
 
 fn rgb(hex: u32) -> Color32 {
@@ -270,6 +289,12 @@ impl App {
             mode: story::Mode::Script,
             split: false,
             story: story::Story::default(),
+            revision_draft: slate_core::model::RevisionSet { name: "Blue Revision".into(), color: 1, date: String::new() },
+            tag_category: 2,
+            report: 0,
+            differences: Vec::new(),
+            compared: String::new(),
+            pdf: slate_core::pdf::Options { title_page: true, ..Default::default() },
         };
         spelling::load_in_background();
         if let Some(path) = argument {
@@ -447,14 +472,11 @@ impl App {
     }
 
     fn act(&mut self, ui: &egui::Ui, action: Action) {
-        self.pages.focus = !matches!(action, Action::Show(_) | Action::TitlePage | Action::Navigator | Action::Notes | Action::Dark | Action::Find | Action::Mode(_) | Action::Split);
+        self.pages.focus = !matches!(action, Action::Show(_) | Action::TitlePage | Action::Navigator | Action::Notes | Action::Dark | Action::Find | Action::Mode(_) | Action::Split | Action::Compare | Action::Print | Action::Export("PDF", _));
         match action {
             Action::New => self.modal = Modal::Templates,
-            Action::Print => {
-                if let Err(error) = files::print(&self.editor.script) {
-                    self.say(ui, format!("Could not open the PDF for printing: {error}"));
-                }
-            }
+            Action::Print => self.modal = Modal::PdfOptions(true),
+            Action::Export("PDF", _) => self.modal = Modal::PdfOptions(false),
             Action::Open => self.start(ui, Pending::Open(None)),
             Action::Save => self.save(ui, false),
             Action::SaveAs => self.save(ui, true),
@@ -486,6 +508,54 @@ impl App {
             Action::Spelling => self.settings.spelling = !self.settings.spelling,
             Action::Focus => self.focus = !self.focus,
             Action::Mode(mode) => self.mode = mode,
+            Action::Marking => {
+                if self.editor.script.revisions.is_empty() {
+                    self.modal = Modal::Revisions;
+                } else {
+                    let latest = self.editor.script.revisions.len() - 1;
+                    let marking = if self.editor.script.options.marking.is_some() { None } else { Some(latest) };
+                    self.editor.edit_script(|script| script.options.marking = marking);
+                }
+            }
+            Action::ClearMarks => self.editor.edit_script(|script| {
+                for block in &mut script.blocks {
+                    block.revision = None;
+                }
+            }),
+            Action::SceneNumbers => self.editor.edit_script(|script| script.options.scene_numbers = !script.options.scene_numbers),
+            Action::LockScenes => self.editor.edit_script(|script| {
+                if script.options.scenes_locked {
+                    script.options.scenes_locked = false;
+                } else {
+                    slate_core::production::lock_scenes(script);
+                }
+            }),
+            Action::LockPages => self.editor.edit_script(|script| {
+                if script.locked_pages.is_empty() {
+                    slate_core::production::lock_pages(script);
+                } else {
+                    script.locked_pages.clear();
+                }
+            }),
+            Action::Omit => {
+                let caret = self.editor.caret.block;
+                match self.editor.script.scenes().into_iter().rev().find(|scene| scene.index <= caret) {
+                    Some(scene) => self.editor.edit_script(|script| script.blocks[scene.index].omitted = !script.blocks[scene.index].omitted),
+                    None => self.say(ui, "Put the caret in a scene to omit it"),
+                }
+            }
+            Action::Compare => {
+                if let Some(path) = files::pick_open() {
+                    match files::read(&path) {
+                        Ok((other, _)) => {
+                            self.differences = slate_core::production::compare(&other, &self.editor.script);
+                            self.compared = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+                            self.modal = Modal::Compare;
+                        }
+                        Err(error) => self.say(ui, format!("Could not open the file: {error}")),
+                    }
+                }
+            }
             Action::Split => self.split = !self.split,
             Action::Typewriter => self.settings.typewriter = !self.settings.typewriter,
             Action::Find => {
@@ -629,6 +699,26 @@ impl App {
                 ]));
                 group(ui, "Typing", |ui| pick(ui, &mut chosen, &[(Icon::Options, "Typing options", Action::Show(Modal::Typing), false, true)]));
             }
+            "Production" => {
+                let options = &self.editor.script.options;
+                let omitted = self.editor.script.scenes().into_iter().rev().find(|scene| scene.index <= self.editor.caret.block).is_some_and(|scene| self.editor.script.blocks[scene.index].omitted);
+                group(ui, "Revisions", |ui| pick(ui, &mut chosen, &[
+                    (Icon::Options, "Revision sets", Action::Show(Modal::Revisions), false, true),
+                    (Icon::SaveAs, "Mark changes", Action::Marking, options.marking.is_some(), true),
+                    (Icon::Undo, "Clear marks", Action::ClearMarks, false, true),
+                    (Icon::Find, "Compare", Action::Compare, false, true),
+                ]));
+                group(ui, "Numbering", |ui| pick(ui, &mut chosen, &[
+                    (Icon::Elements, "Scene numbers", Action::SceneNumbers, options.scene_numbers, true),
+                    (Icon::Scene, "Lock scenes", Action::LockScenes, options.scenes_locked, true),
+                    (Icon::TitlePage, "Lock pages", Action::LockPages, !self.editor.script.locked_pages.is_empty(), true),
+                    (Icon::Cut, "Omit scene", Action::Omit, omitted, true),
+                ]));
+                group(ui, "Breakdown", |ui| pick(ui, &mut chosen, &[
+                    (Icon::Note, "Tag", Action::Show(Modal::Tag), false, selection),
+                    (Icon::SelectAll, "Reports", Action::Show(Modal::Reports), false, true),
+                ]));
+            }
             _ => {
                 group(ui, "Slate", |ui| pick(ui, &mut chosen, &[
                     (Icon::Welcome, "Welcome", Action::Show(Modal::Welcome), false, true),
@@ -652,11 +742,14 @@ impl App {
         ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("Find a scene...").desired_width(f32::INFINITY));
         ui.add_space(4.0);
         let filter = self.filter.to_uppercase();
+        let labels = production::scene_labels(&self.editor.script);
         let current = scenes.iter().rev().find(|scene| scene.index <= self.editor.caret.block).map(|scene| scene.index);
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             for scene in scenes.iter().filter(|scene| scene.title.contains(&filter)) {
                 let length = eighths(scene_eighths(&self.pages.layout.pagination, scene));
-                let label = format!("{:02}  {}\n      Scene {} · {length}", scene.number, scene.title, scene.number);
+                let number = labels[scene.index].clone().unwrap_or_else(|| format!("{:02}", scene.number));
+                let state = if self.editor.script.blocks[scene.index].omitted { "Omitted".to_string() } else { format!("Scene {} · {length}", scene.number) };
+                let label = format!("{number}  {}\n      {state}", scene.title);
                 let button = egui::Button::selectable(current == Some(scene.index), RichText::new(label).size(12.0)).wrap();
                 if ui.with_layout(Layout::top_down_justified(Align::Min), |ui| ui.add(button)).inner.clicked() {
                     self.editor.set_caret(Pos { block: scene.index, offset: 0 }, false);
@@ -985,6 +1078,236 @@ impl App {
                         next = Some((Modal::None, None));
                     }
                 });
+            }
+            Modal::Revisions => {
+                let mut sets = self.editor.script.revisions.clone();
+                let mut marking = self.editor.script.options.marking;
+                window("Revision sets").show(ui.ctx(), |ui| {
+                    ui.set_width(520.0);
+                    ui.weak("While \"Mark changes\" is on, edited paragraphs get a mark in the right margin in the color of the active set.");
+                    ui.add_space(6.0);
+                    let mut remove = None;
+                    egui::Grid::new("revisions").num_columns(4).spacing([10.0, 6.0]).show(ui, |ui| {
+                        for (index, set) in sets.iter_mut().enumerate() {
+                            ui.radio_value(&mut marking, Some(index), "");
+                            ui.add(egui::TextEdit::singleline(&mut set.name).desired_width(160.0));
+                            egui::ComboBox::from_id_salt(("color", index)).selected_text(REVISION_COLORS[set.color % REVISION_COLORS.len()].0).show_ui(ui, |ui| {
+                                for (position, (name, _)) in REVISION_COLORS.iter().enumerate() {
+                                    ui.selectable_value(&mut set.color, position, *name);
+                                }
+                            });
+                            ui.horizontal(|ui| {
+                                ui.add(egui::TextEdit::singleline(&mut set.date).hint_text("Date").desired_width(100.0));
+                                if ui.small_button("Delete").clicked() {
+                                    remove = Some(index);
+                                }
+                            });
+                            ui.end_row();
+                        }
+                    });
+                    if let Some(index) = remove {
+                        sets.remove(index);
+                        marking = None;
+                    }
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.add(egui::TextEdit::singleline(&mut self.revision_draft.name).desired_width(160.0));
+                        egui::ComboBox::from_id_salt("new-color").selected_text(REVISION_COLORS[self.revision_draft.color % REVISION_COLORS.len()].0).show_ui(ui, |ui| {
+                            for (position, (name, _)) in REVISION_COLORS.iter().enumerate() {
+                                ui.selectable_value(&mut self.revision_draft.color, position, *name);
+                            }
+                        });
+                        ui.add(egui::TextEdit::singleline(&mut self.revision_draft.date).hint_text("Date").desired_width(100.0));
+                        if ui.button("Add set").clicked() {
+                            sets.push(self.revision_draft.clone());
+                            marking = Some(sets.len() - 1);
+                            let following = (self.revision_draft.color + 1) % REVISION_COLORS.len();
+                            self.revision_draft = slate_core::model::RevisionSet { name: format!("{} Revision", REVISION_COLORS[following].0), color: following, date: String::new() };
+                        }
+                    });
+                    if ui.button("Close").clicked() {
+                        next = Some((Modal::None, None));
+                    }
+                });
+                if sets != self.editor.script.revisions || marking != self.editor.script.options.marking {
+                    self.editor.edit_script(|script| {
+                        script.revisions = sets;
+                        script.options.marking = marking;
+                    });
+                }
+            }
+            Modal::Tag => {
+                let selected = self.editor.selected_text().trim().to_uppercase();
+                let block = self.editor.selection().map(|(from, _)| self.editor.script.blocks[from.block].id);
+                window("Tag").show(ui.ctx(), |ui| {
+                    ui.set_width(360.0);
+                    ui.label(format!("Tag \"{selected}\" as"));
+                    egui::ComboBox::from_id_salt("tag-category").selected_text(CATEGORIES[self.tag_category]).show_ui(ui, |ui| {
+                        for (index, category) in CATEGORIES.iter().enumerate() {
+                            ui.selectable_value(&mut self.tag_category, index, *category);
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        if ui.add_enabled(!selected.is_empty() && block.is_some(), egui::Button::new("Add tag")).clicked() {
+                            let tag = slate_core::model::Tag { category: CATEGORIES[self.tag_category].to_string(), name: selected.clone(), block: block.unwrap_or_default() };
+                            self.editor.edit_script(|script| script.tags.push(tag));
+                            next = Some((Modal::None, None));
+                        }
+                        if ui.button("Cancel").clicked() {
+                            next = Some((Modal::None, None));
+                        }
+                    });
+                });
+            }
+            Modal::Reports => {
+                let script = &self.editor.script;
+                let tables = [
+                    ("Scenes", production::scene_report(script)),
+                    ("Locations", production::location_report(script)),
+                    ("Characters", production::character_report(script)),
+                    ("Notes", production::notes_report(script)),
+                    ("Breakdown", production::breakdown(script)),
+                ];
+                let mut export = None;
+                let mut remove_tag = None;
+                window("Reports").show(ui.ctx(), |ui| {
+                    ui.set_width(820.0);
+                    ui.horizontal(|ui| {
+                        for (index, (name, _)) in tables.iter().enumerate() {
+                            if ui.selectable_label(self.report == index, *name).clicked() {
+                                self.report = index;
+                            }
+                        }
+                    });
+                    ui.separator();
+                    let table = &tables[self.report].1;
+                    egui::ScrollArea::both().max_height(420.0).show(ui, |ui| {
+                        egui::Grid::new("report").striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
+                            for (row, cells) in table.iter().enumerate() {
+                                for cell in cells {
+                                    if row == 0 {
+                                        ui.strong(cell);
+                                    } else {
+                                        ui.add(egui::Label::new(cell).extend());
+                                    }
+                                }
+                                ui.end_row();
+                            }
+                        });
+                        if self.report == 4 && !script.tags.is_empty() {
+                            ui.add_space(8.0);
+                            ui.strong("Tags");
+                            for (index, tag) in script.tags.iter().enumerate() {
+                                ui.horizontal(|ui| {
+                                    ui.label(format!("{} · {}", tag.category, tag.name));
+                                    if ui.small_button("Remove").clicked() {
+                                        remove_tag = Some(index);
+                                    }
+                                });
+                            }
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        if ui.button("Export CSV").clicked() {
+                            export = Some((tables[self.report].0, production::csv(table)));
+                        }
+                        if ui.button("Close").clicked() {
+                            next = Some((Modal::None, None));
+                        }
+                    });
+                });
+                if let Some(index) = remove_tag {
+                    self.editor.edit_script(|script| {
+                        script.tags.remove(index);
+                    });
+                }
+                if let Some((name, text)) = export {
+                    if let Some(path) = files::pick_save(&format!("{} {name} report", self.editor.script.title), "Spreadsheet", "csv") {
+                        match std::fs::write(&path, text) {
+                            Ok(()) => self.say(ui, format!("Exported {}", path.display())),
+                            Err(error) => self.say(ui, format!("Could not export: {error}")),
+                        }
+                    }
+                }
+            }
+            Modal::Compare => {
+                let mut jump = None;
+                window("Compare").show(ui.ctx(), |ui| {
+                    ui.set_width(620.0);
+                    ui.label(format!("Changes from {} to this script: {}", self.compared, counted(self.differences.len(), "difference")));
+                    egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                        for difference in &self.differences {
+                            let (label, index, text) = match difference {
+                                production::Difference::Added { index, text } => ("Added", *index, text.clone()),
+                                production::Difference::Removed { index, text } => ("Removed", *index, text.clone()),
+                                production::Difference::Changed { index, before, after } => ("Changed", *index, format!("{before}  →  {after}")),
+                            };
+                            ui.horizontal(|ui| {
+                                if ui.small_button("Go").clicked() {
+                                    jump = Some(index);
+                                }
+                                ui.strong(label);
+                                ui.add(egui::Label::new(text).truncate());
+                            });
+                        }
+                    });
+                    if ui.button("Close").clicked() {
+                        next = Some((Modal::None, None));
+                    }
+                });
+                if let Some(index) = jump {
+                    let last = self.editor.script.blocks.len() - 1;
+                    self.editor.set_caret(Pos { block: index.min(last), offset: 0 }, false);
+                    self.pages.reveal = true;
+                }
+            }
+            Modal::PdfOptions(printing) => {
+                let printing = *printing;
+                let mut go = false;
+                window(if printing { "Print" } else { "Export PDF" }).show(ui.ctx(), |ui| {
+                    ui.set_width(400.0);
+                    egui::Grid::new("pdf").num_columns(2).spacing([10.0, 8.0]).show(ui, |ui| {
+                        ui.label("Pages");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(&mut self.pdf.first_page).range(0..=999).prefix("from "));
+                            ui.add(egui::DragValue::new(&mut self.pdf.last_page).range(0..=999).prefix("to "));
+                            ui.weak("0 means all");
+                        });
+                        ui.end_row();
+                        ui.label("Watermark");
+                        ui.add(egui::TextEdit::singleline(&mut self.pdf.watermark).desired_width(240.0));
+                        ui.end_row();
+                        ui.label("Header");
+                        ui.add(egui::TextEdit::singleline(&mut self.pdf.header).desired_width(240.0));
+                        ui.end_row();
+                        ui.label("Footer");
+                        ui.add(egui::TextEdit::singleline(&mut self.pdf.footer).desired_width(240.0));
+                        ui.end_row();
+                    });
+                    ui.checkbox(&mut self.pdf.title_page, "Include the title page");
+                    ui.checkbox(&mut self.pdf.revision_colors, "Print revised pages in the revision color");
+                    ui.horizontal(|ui| {
+                        if ui.button(if printing { "Print" } else { "Export" }).clicked() {
+                            go = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            next = Some((Modal::None, None));
+                        }
+                    });
+                });
+                if go {
+                    next = Some((Modal::None, None));
+                    if printing {
+                        if let Err(error) = files::print(&self.editor.script, &self.pdf) {
+                            self.say(ui, format!("Could not open the PDF for printing: {error}"));
+                        }
+                    } else if let Some(path) = files::pick_save(&self.editor.script.title, "PDF", "pdf") {
+                        match std::fs::write(&path, slate_core::pdf::export_with(&self.editor.script, &self.pdf)) {
+                            Ok(()) => self.say(ui, format!("Exported {}", path.display())),
+                            Err(error) => self.say(ui, format!("Could not export: {error}")),
+                        }
+                    }
+                }
             }
             Modal::Templates => {
                 window("New screenplay").show(ui.ctx(), |ui| {
@@ -1415,6 +1738,7 @@ impl eframe::App for App {
             }
         }
 
+        self.editor.track_revisions();
         self.pages.layout.refresh(&self.editor);
         if self.focus {
             egui::Area::new(egui::Id::unique("leave-focus")).anchor(egui::Align2::RIGHT_TOP, Vec2::new(-24.0, 12.0)).order(egui::Order::Foreground).show(ui.ctx(), |ui| {

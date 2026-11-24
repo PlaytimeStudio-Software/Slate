@@ -5,6 +5,7 @@ pub mod model;
 pub mod paginate;
 pub mod pdf;
 pub mod pdf_import;
+pub mod production;
 pub mod rtf;
 pub mod stats;
 pub mod templates;

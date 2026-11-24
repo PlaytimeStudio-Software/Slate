@@ -105,3 +105,26 @@ fn pdf_export_has_one_page_object_per_page() {
     assert_eq!(text.matches("/Type /Page ").count(), paginate(&script, false).pages.len());
     assert!(text.contains("(TOM \\(CONT'D\\)) Tj"));
 }
+
+#[test]
+fn an_omitted_scene_prints_only_its_number_and_omitted() {
+    let mut script = script(&[(SCENE_HEADING, "INT. ONE - DAY"), (ACTION, "First."), (SCENE_HEADING, "INT. TWO - DAY"), (ACTION, "Gone."), (SCENE_HEADING, "INT. THREE - DAY")]);
+    script.options.scene_numbers = true;
+    script.blocks[2].omitted = true;
+    assert_eq!(plain_text(&script), "INT. ONE - DAY\n\nFirst.\n\nOMITTED\n\nINT. THREE - DAY");
+    let numbers: Vec<Option<String>> = paginate(&script, false).pages[0].entries.iter().map(|entry| entry.number.clone()).collect();
+    assert_eq!(numbers, vec![Some("1".into()), None, Some("2".into()), Some("3".into())]);
+}
+
+#[test]
+fn locked_pages_keep_their_numbers_and_new_material_gets_a_pages() {
+    let mut script = long();
+    slate_core::production::lock_pages(&mut script);
+    let before: Vec<String> = paginate(&script, false).pages.iter().map(|page| page.number.clone()).collect();
+    assert_eq!(before, vec!["1", "2", "3", "4", "5"]);
+    let extra: Vec<Block> = (0..40).map(|line| Block::new(ACTION, &format!("New line {line}."))).collect();
+    script.blocks.splice(2..2, extra);
+    let after: Vec<String> = paginate(&script, false).pages.iter().map(|page| page.number.clone()).collect();
+    assert_eq!(&after[..3], ["1", "1A", "1B"]);
+    assert_eq!(&after[after.len() - 4..], ["2", "3", "4", "5"]);
+}

@@ -55,6 +55,7 @@ pub struct Editor {
     pub smart_dashes: bool,
     pub parentheses: bool,
     pending: Option<Style>,
+    baseline: Option<(u64, Vec<Block>)>,
     undo: Vec<(Script, Pos)>,
     redo: Vec<(Script, Pos)>,
     run: Option<Run>,
@@ -110,7 +111,7 @@ impl Editor {
             script.blocks.push(Block::new(SCENE_HEADING, ""));
         }
         script.ensure_ids();
-        Self { script, caret: Pos::default(), anchor: None, revision: 0, smart_quotes: false, smart_dashes: false, parentheses: true, pending: None, undo: Vec::new(), redo: Vec::new(), run: None }
+        Self { script, caret: Pos::default(), anchor: None, revision: 0, smart_quotes: false, smart_dashes: false, parentheses: true, pending: None, baseline: None, undo: Vec::new(), redo: Vec::new(), run: None }
     }
 
     pub fn block(&self) -> &Block {
@@ -574,6 +575,31 @@ impl Editor {
         count
     }
 
+    pub fn track_revisions(&mut self) {
+        let Some(set) = self.script.options.marking else {
+            self.baseline = None;
+            return;
+        };
+        let Some((seen, before)) = &self.baseline else {
+            self.baseline = Some((self.revision, self.script.blocks.clone()));
+            return;
+        };
+        if *seen == self.revision {
+            return;
+        }
+        let same = |left: &Block, right: &Block| left.kind == right.kind && left.text == right.text && left.styles == right.styles;
+        let after = &self.script.blocks;
+        let prefix = before.iter().zip(after).take_while(|(left, right)| same(left, right)).count();
+        let suffix = before.iter().rev().zip(after.iter().rev()).take_while(|(left, right)| same(left, right)).count().min(before.len().min(after.len()) - prefix);
+        let end = after.len() - suffix;
+        for block in &mut self.script.blocks[prefix..end] {
+            if !block.text.trim().is_empty() {
+                block.revision = Some(set);
+            }
+        }
+        self.baseline = Some((self.revision, self.script.blocks.clone()));
+    }
+
     pub fn insert_symbol(&mut self, symbol: &str) {
         self.insert(symbol);
         self.run = None;
@@ -740,6 +766,21 @@ mod tests {
         assert_eq!(editor.selected_text(), " a");
         editor.select_word(Pos { block: 0, offset: 9 });
         assert_eq!(editor.selected_text(), "long");
+    }
+
+    #[test]
+    fn edits_in_revision_mode_mark_only_the_changed_paragraphs() {
+        let blocks = vec![Block::new(ACTION, "One"), Block::new(ACTION, "Two"), Block::new(ACTION, "Three")];
+        let mut editor = Editor::new(Script { blocks, ..Script::default() });
+        editor.script.options.marking = Some(0);
+        editor.track_revisions();
+        editor.set_caret(Pos { block: 1, offset: 3 }, false);
+        editor.insert("!");
+        editor.enter();
+        editor.insert("New");
+        editor.track_revisions();
+        let marks: Vec<Option<usize>> = editor.script.blocks.iter().map(|block| block.revision).collect();
+        assert_eq!(marks, vec![None, Some(0), Some(0), None]);
     }
 
     #[test]

@@ -71,12 +71,15 @@ Each phase ends with its features covered by tests in the crate that owns them a
 - Split view shows the page beside any of these views.
 - Not done: printing scene cards.
 
-### Phase 7: Production (large)
-- Revision sets with the standard color sequence, revision marks in the margin, track changes.
-- Scene numbers, locked scenes and pages (A/B pages and scenes), omitted scenes.
-- Tags, breakdowns, reports (scene, location, character, cast, notes), CSV export.
-- PDF options: watermark, page ranges, colored revision pages, header and footer.
-- Script compare between two drafts.
+### Phase 7: Production (done)
+- Revision sets with the standard color sequence (white, blue, pink, yellow, green, goldenrod, buff, salmon, cherry, tan) and dates. With "Mark changes" on, edited paragraphs get a revision mark in the right margin in the set's color; marks can be cleared.
+- Scene numbers in both margins; locking keeps them and gives new scenes letters (5A, 5B); omitted scenes print "OMITTED" under their number.
+- Locked pages keep their numbers; new material flows onto A and B pages (12A, 12B).
+- Tags on selected text in thirteen breakdown categories, a breakdown by scene, and scene, location, character and notes reports, each exportable as CSV.
+- PDF and print options: page range, watermark, header and footer, title page on or off, revised pages in the revision color with the revision name in the header.
+- Script compare lists paragraphs added, removed or changed since another file, with a jump to each.
+- Final Draft round trip now includes revision sets and revised paragraphs.
+- Not done: Final Draft round trip of locked pages, tags and paragraph notes; marks at the level of single words (a whole paragraph is marked); keeping deleted text visible as in a word processor's track changes.
 
 ### Phase 8: Platform and distribution (medium)
 - macOS app bundle and disk image; Linux package.
@@ -96,7 +99,7 @@ Each phase ends with its features covered by tests in the crate that owns them a
 | 4 Files and formats (done) | 3 | medium |
 | 5 Views and writing modes (done) | none | small to medium |
 | 6 Story tools (done) | none | medium to large |
-| 7 Production | 3, 4 | large |
+| 7 Production (done) | 3, 4 | large |
 | 8 Platform and distribution | 1 | medium |
 | 9 Collaboration | 3, hosted server | large |
 

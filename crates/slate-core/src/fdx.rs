@@ -26,12 +26,15 @@ fn valid_kind(kind: &str) -> bool {
     first_ok && kind.chars().count() <= 61 && characters.all(|character| character.is_alphanumeric() || " ()_.-".contains(character))
 }
 
-fn paragraph(node: Node, dual: bool) -> Block {
+fn paragraph(node: Node, dual: bool, revisions: &[String]) -> Block {
     let kind = node.attribute("Type").unwrap_or(ACTION);
     let mut block = Block::new(if valid_kind(kind) { kind } else { ACTION }, "");
     for run in elements(node, "Text") {
         let text = text_of(run);
         block.insert(block.len(), &text, style_of(run));
+        if let Some(found) = run.attribute("RevisionID").and_then(|id| revisions.iter().position(|known| known == id)) {
+            block.revision = Some(found);
+        }
     }
     Block {
         dual,
@@ -81,17 +84,26 @@ pub fn parse(source: &str, name: &str) -> Result<Script, String> {
     }
     script.title_page = page;
 
+    let mut revision_ids = Vec::new();
+    if let Some(revisions) = elements(root, "Revisions").next() {
+        for revision in elements(revisions, "Revision") {
+            let name = revision.attribute("Name").unwrap_or("Revision").to_string();
+            let color = crate::production::REVISION_COLORS.iter().position(|(known, _)| name.to_lowercase().contains(&known.to_lowercase())).unwrap_or(0);
+            script.revisions.push(RevisionSet { name, color, date: String::new() });
+            revision_ids.push(revision.attribute("ID").unwrap_or("").to_string());
+        }
+    }
     if let Some(content) = elements(root, "Content").next() {
         for node in elements(content, "Paragraph") {
             match elements(node, "DualDialogue").next() {
-                None => script.blocks.push(paragraph(node, false)),
+                None => script.blocks.push(paragraph(node, false, &revision_ids)),
                 Some(dual) => {
                     let mut cues = 0;
                     for line in elements(dual, "Paragraph") {
                         if line.attribute("Type") == Some(CHARACTER) {
                             cues += 1;
                         }
-                        script.blocks.push(paragraph(line, line.attribute("Type") == Some(CHARACTER) && cues == 2));
+                        script.blocks.push(paragraph(line, line.attribute("Type") == Some(CHARACTER) && cues == 2, &revision_ids));
                     }
                 }
             }
@@ -133,7 +145,8 @@ fn paragraph_xml(block: &Block, attribute: Option<(&str, &str)>) -> String {
         let named = style_name(&style);
         let named = if named.is_empty() { String::new() } else { format!(" Style=\"{named}\"") };
         let background = if style.highlight { format!(" Background=\"{HIGHLIGHT}\"") } else { String::new() };
-        runs.push_str(&format!("<Text{named}{background}>{}</Text>", escape(&characters[start..end].iter().collect::<String>())));
+        let revision = block.revision.map(|set| format!(" RevisionID=\"{}\"", set + 1)).unwrap_or_default();
+        runs.push_str(&format!("<Text{named}{background}{revision}>{}</Text>", escape(&characters[start..end].iter().collect::<String>())));
         start = end.max(start + 1);
     }
     format!("<Paragraph Type=\"{}\"{attribute}>{runs}</Paragraph>", escape(&block.kind))
@@ -178,5 +191,12 @@ pub fn format(script: &Script) -> String {
         let lines: String = rows.iter().filter(|(text, _)| !text.trim().is_empty()).map(|(text, alignment)| paragraph_xml(&Block::new(GENERAL, text), Some(("Alignment", alignment)))).collect();
         title_page = format!("<TitlePage><Content>{lines}</Content></TitlePage>");
     }
-    format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\n<FinalDraft DocumentType=\"Script\" Template=\"No\" Version=\"1\">{title_page}<Content>{}</Content></FinalDraft>", output.join("\n"))
+    let revisions: String = script
+        .revisions
+        .iter()
+        .enumerate()
+        .map(|(index, set)| format!("<Revision Color=\"#000000000000\" FullRevision=\"No\" ID=\"{}\" Mark=\"*\" Name=\"{}\" Style=\"\"/>", index + 1, escape(&set.name)))
+        .collect();
+    let revisions = if revisions.is_empty() { String::new() } else { format!("<Revisions ActiveSet=\"{}\" Location=\"7.75\" RevisionMode=\"No\" RevisionsShown=\"Active\" ShowAllMarks=\"No\" ShowAllSets=\"No\">{revisions}</Revisions>", script.revisions.len()) };
+    format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\n<FinalDraft DocumentType=\"Script\" Template=\"No\" Version=\"1\">{title_page}<Content>{}</Content>{revisions}</FinalDraft>", output.join("\n"))
 }
