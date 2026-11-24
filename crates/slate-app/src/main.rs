@@ -237,7 +237,7 @@ fn texture(context: &egui::Context, name: &str, png: &[u8]) -> egui::TextureHand
 }
 
 const SPLASH: Vec2 = Vec2::new(800.0, 500.0);
-const SPLASH_SHORTEST: f64 = 1.8;
+const SPLASH_SHORTEST: f64 = 3.0;
 const SPLASH_LONGEST: f64 = 6.0;
 
 fn clock(seconds: f64) -> String {
