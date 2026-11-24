@@ -1,9 +1,2 @@
-dist/server/
-dist/.openai/
-node_modules/
-.wrangler/
-.env
-.env.*
-!.env.example
-release/
 target/
+release/

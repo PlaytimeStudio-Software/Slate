@@ -3,7 +3,7 @@ use slate_core::{fdx, fountain, Script, Style, TitlePage};
 use std::fs;
 
 fn fixture(name: &str) -> String {
-    fs::read_to_string(format!("{}/../../tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    fs::read_to_string(format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
 }
 
 fn shape(script: &Script) -> Vec<(String, String, Style, bool, bool, bool, Option<String>)> {

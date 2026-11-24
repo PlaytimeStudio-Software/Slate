@@ -1,66 +1,44 @@
 # Slate Screenwriting Studio
 
-Slate is a desktop screenplay editor with a beat board, scene navigation, revision tracking, production reports, and FDX, Fountain, and PDF tools. It installs on Windows, macOS, and Linux.
+Slate is Playtime Studio's desktop screenwriting application. It is a native Rust program for Windows, macOS, and Linux: it lays scripts out on industry-standard pages as you type, reads and writes Final Draft (`.fdx`) and Fountain files, and exports PDF.
 
-## Native app (Rust)
+## Install
 
-Slate is being rewritten as a fully native Rust application with no web technology. The workspace is in `crates/`:
+Installers are built by the **Build installers** workflow. In the repository's **Actions** tab, open that workflow, select **Run workflow**, and download the artifact for your system when it finishes. Pushing a tag that starts with `v` runs the same build.
 
-- `crates/slate-core`: the script model, screenplay layout, pagination, Fountain and Final Draft import and export, and PDF export.
-- `crates/slate-app`: the desktop application.
+- **Windows:** `Slate Setup <version>.exe`, a setup program that shows a welcome page and the license agreement, which must be accepted to install.
+- **macOS and Linux:** the `slate` program file. Packaged installers for these systems are on the roadmap.
 
-Install Rust, then:
+The builds are not code-signed, so Windows SmartScreen and macOS Gatekeeper warn on first launch.
+
+## Run from source
+
+Install [Rust](https://www.rust-lang.org/tools/install), then:
 
 ```sh
 cargo run --release -p slate
 ```
 
+A script can be opened from the command line by passing its path after `--`.
+
+## Test
+
 ```sh
 cargo test --workspace
 ```
 
-The **Build native app** workflow builds it for Windows, macOS, and Linux. On Windows it also produces a setup program with the license agreement from `build/native.nsi`.
+The tests cover Final Draft and Fountain import and export, pagination against `crates/slate-core/tests/fixtures/long.golden.txt`, PDF export, and the editing rules.
 
-Scripts are saved as `.slate` files and the app reopens the last draft when it starts. `ROADMAP.md` lists what the native app does today and what is still to be ported.
+## Files
 
-The sections below describe the earlier Electron app, which stays in the repository until the native app covers the same features.
-
-## Legacy app: install
-
-Installers are built by the **Build installers** workflow. In the repository's **Actions** tab, open that workflow, select **Run workflow**, and download the artifact for your system when it finishes: an `.exe` setup for Windows, a `.dmg` for macOS, or an `.AppImage` for Linux. Pushing a tag that starts with `v` runs the same build.
-
-The Windows setup shows a welcome page and the license agreement in `build/license.txt`, which must be accepted to install. Its wording and artwork are in `build/installer.nsh`, `build/installerSidebar.bmp`, and `build/installerHeader.bmp`.
-
-The installers are not code-signed, so Windows SmartScreen and macOS Gatekeeper warn on first launch.
-
-## Legacy app: run from source
-
-Install Node.js 24 or newer, then:
-
-```sh
-npm install
-```
-
-```sh
-npm start
-```
-
-To build an installer for the system you are on, run `npm run installer`. The result is written to `release/`.
-
-Drafts are stored in the app's own data on your computer.
-
-## Legacy app: test
-
-```sh
-npm test
-```
-
-The tests cover FDX and Fountain import and export and compare pagination against `tests/fixtures/long.golden.txt`. After an intended layout change, run `UPDATE_GOLDEN=1 npm test` and review the diff of that file.
-
-## Collaboration server
-
-Live collaboration is unavailable in the desktop app until it is connected to a hosted server. The server source is in `worker/`. `npm run build` bundles it into `dist/server/index.js`, an ES module Worker that needs a Cloudflare D1 database bound as `DB` with the SQL in `drizzle/0000_shared_drafts.sql` applied. [Cloudflare D1 setup](https://developers.cloudflare.com/d1/get-started/) The Worker must be wired to the host's verified identity and access checks before collaboration is enabled.
+Scripts are saved as `.slate` files. Slate also opens `.fdx`, `.fountain`, and `.txt` files and exports Final Draft, Fountain, plain text, and PDF. It reopens the last draft when it starts; that draft and the settings are kept in the system's application data folder.
 
 ## Layout
 
-The interface is in `dist/`, the desktop shell in `desktop/`, installer resources in `build/`, and tests in `tests/`. The bundled PDF.js files carry their license in `dist/vendor/pdfjs-LICENSE.txt`. The bundled Courier Prime font carries its license in `dist/vendor/fonts/courier-prime-LICENSE.txt`.
+- `crates/slate-core`: the script model, screenplay layout, pagination, file formats, and PDF export.
+- `crates/slate-app`: the desktop application.
+- `build/`: the Windows setup script (`installer.nsi`), the license agreement (`license.txt`), and setup artwork.
+
+The bundled Courier Prime font carries its license in `crates/slate-app/assets/CourierPrime-LICENSE.txt`.
+
+`ROADMAP.md` lists what is planned.
