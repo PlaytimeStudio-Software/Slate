@@ -343,7 +343,7 @@ impl PageView {
         let id = ui.scope_id().with("pages");
         self.id = Some(id);
         self.width = ui.available_width();
-        ui.painter().rect_filled(ui.max_rect(), 0.0, palette.field);
+        ui.painter().rect_filled(ui.available_rect_before_wrap(), 0.0, palette.field);
         egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
             self.layout.refresh(editor);
             let count = self.layout.pagination.pages.len();

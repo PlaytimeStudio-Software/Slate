@@ -5,6 +5,7 @@ mod files;
 mod icons;
 mod speech;
 mod spelling;
+mod story;
 mod suggest;
 mod view;
 
@@ -70,6 +71,8 @@ enum Action {
     Spelling,
     Focus,
     Typewriter,
+    Mode(story::Mode),
+    Split,
     Find,
     Show(Modal),
 }
@@ -124,6 +127,9 @@ struct App {
     reader: speech::Reader,
     sprint: Option<(f64, usize, u32)>,
     sprint_minutes: u32,
+    mode: story::Mode,
+    split: bool,
+    story: story::Story,
 }
 
 fn rgb(hex: u32) -> Color32 {
@@ -261,6 +267,9 @@ impl App {
             reader: speech::Reader::default(),
             sprint: None,
             sprint_minutes: 15,
+            mode: story::Mode::Script,
+            split: false,
+            story: story::Story::default(),
         };
         spelling::load_in_background();
         if let Some(path) = argument {
@@ -438,7 +447,7 @@ impl App {
     }
 
     fn act(&mut self, ui: &egui::Ui, action: Action) {
-        self.pages.focus = !matches!(action, Action::Show(_) | Action::TitlePage | Action::Navigator | Action::Notes | Action::Dark | Action::Find);
+        self.pages.focus = !matches!(action, Action::Show(_) | Action::TitlePage | Action::Navigator | Action::Notes | Action::Dark | Action::Find | Action::Mode(_) | Action::Split);
         match action {
             Action::New => self.modal = Modal::Templates,
             Action::Print => {
@@ -476,6 +485,8 @@ impl App {
             Action::Dark => self.settings.dark = !self.settings.dark,
             Action::Spelling => self.settings.spelling = !self.settings.spelling,
             Action::Focus => self.focus = !self.focus,
+            Action::Mode(mode) => self.mode = mode,
+            Action::Split => self.split = !self.split,
             Action::Typewriter => self.settings.typewriter = !self.settings.typewriter,
             Action::Find => {
                 self.finding = true;
@@ -576,6 +587,14 @@ impl App {
                 ]));
             }
             "View" => {
+                group(ui, "Views", |ui| pick(ui, &mut chosen, &[
+                    (Icon::Elements, "Script", Action::Mode(story::Mode::Script), self.mode == story::Mode::Script, true),
+                    (Icon::Dual, "Beat board", Action::Mode(story::Mode::Board), self.mode == story::Mode::Board, true),
+                    (Icon::Navigator, "Scene cards", Action::Mode(story::Mode::Cards), self.mode == story::Mode::Cards, true),
+                    (Icon::SelectAll, "Outline", Action::Mode(story::Mode::Outline), self.mode == story::Mode::Outline, true),
+                    (Icon::Characters, "Structure", Action::Mode(story::Mode::Structure), self.mode == story::Mode::Structure, true),
+                    (Icon::Notes, "Split view", Action::Split, self.split, self.mode != story::Mode::Script),
+                ]));
                 group(ui, "Panels", |ui| pick(ui, &mut chosen, &panels));
                 group(ui, "Writing", |ui| pick(ui, &mut chosen, &[
                     (Icon::Navigator, "Focus mode", Action::Focus, self.focus, true),
@@ -1267,6 +1286,24 @@ impl App {
         }
     }
 
+    fn story_view(&mut self, ui: &mut egui::Ui) {
+        let jump = match self.mode {
+            story::Mode::Board => self.story.board(ui, &mut self.editor),
+            story::Mode::Cards => self.story.cards(ui, &mut self.editor),
+            story::Mode::Outline => self.story.outline(ui, &mut self.editor),
+            story::Mode::Structure => self.story.structure(ui, &mut self.editor),
+            story::Mode::Script => None,
+        };
+        if let Some(block) = jump {
+            self.editor.set_caret(Pos { block, offset: 0 }, false);
+            if !self.split {
+                self.mode = story::Mode::Script;
+            }
+            self.pages.reveal = true;
+            self.pages.focus = true;
+        }
+    }
+
     fn find_window(&mut self, ui: &mut egui::Ui) {
         if !self.finding {
             return;
@@ -1397,7 +1434,20 @@ impl eframe::App for App {
         }
         let colors = palette(self.settings.dark);
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
-            ui.add_enabled_ui(self.modal == Modal::None, |ui| self.pages.show(ui, &mut self.editor, self.settings.zoom, &colors));
+            ui.add_enabled_ui(self.modal == Modal::None, |ui| {
+                let story = self.mode != story::Mode::Script;
+                if story && self.split {
+                    egui::Panel::right("story-split").default_size(ui.available_width() * 0.5).frame(egui::Frame::central_panel(ui.style())).show(ui, |ui| self.story_view(ui));
+                    self.pages.show(ui, &mut self.editor, self.settings.zoom, &colors);
+                } else if story {
+                    egui::Frame::central_panel(ui.style()).show(ui, |ui| {
+                        ui.set_min_size(ui.available_size());
+                        self.story_view(ui);
+                    });
+                } else {
+                    self.pages.show(ui, &mut self.editor, self.settings.zoom, &colors);
+                }
+            });
         });
         self.modals(ui);
         self.find_window(ui);

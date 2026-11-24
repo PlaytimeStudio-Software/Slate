@@ -109,6 +109,7 @@ impl Editor {
         if script.blocks.is_empty() {
             script.blocks.push(Block::new(SCENE_HEADING, ""));
         }
+        script.ensure_ids();
         Self { script, caret: Pos::default(), anchor: None, revision: 0, smart_quotes: false, smart_dashes: false, parentheses: true, pending: None, undo: Vec::new(), redo: Vec::new(), run: None }
     }
 

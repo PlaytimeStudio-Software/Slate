@@ -79,6 +79,16 @@ pub struct Block {
     pub note: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub alternates: Vec<String>,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub id: u32,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub summary: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<[u8; 3]>,
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 fn byte_at(text: &str, offset: usize) -> usize {
@@ -204,6 +214,15 @@ pub struct Beat {
     pub title: String,
     pub text: String,
     pub archived: bool,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub id: u32,
+    pub act: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<[u8; 3]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scene: Option<u32>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<u32>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -290,6 +309,8 @@ pub struct Script {
     pub character_colors: std::collections::BTreeMap<String, [u8; 3]>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub dictionary: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub acts: Vec<String>,
 }
 
 pub struct Scene {
@@ -327,6 +348,52 @@ impl Script {
         for block in &mut self.blocks {
             block.normalize();
         }
+        self.ensure_ids();
+    }
+
+    pub fn ensure_ids(&mut self) {
+        let mut next = self.blocks.iter().map(|block| block.id).chain(self.beats.iter().map(|beat| beat.id)).max().unwrap_or(0);
+        let mut seen = std::collections::HashSet::new();
+        for block in &mut self.blocks {
+            if block.id == 0 || !seen.insert(block.id) {
+                next += 1;
+                block.id = next;
+                seen.insert(next);
+            }
+        }
+        for beat in &mut self.beats {
+            if beat.id == 0 || !seen.insert(beat.id) {
+                next += 1;
+                beat.id = next;
+                seen.insert(next);
+            }
+        }
+    }
+
+    pub fn act_names(&self) -> Vec<String> {
+        if self.acts.is_empty() {
+            ["Act One", "Act Two", "Act Three"].iter().map(|name| name.to_string()).collect()
+        } else {
+            self.acts.clone()
+        }
+    }
+
+    pub fn scene_by_id(&self, id: u32) -> Option<Scene> {
+        self.scenes().into_iter().find(|scene| self.blocks[scene.index].id == id)
+    }
+
+    pub fn move_scene(&mut self, scene: usize, before: usize) -> usize {
+        let scenes = self.scenes();
+        let Some(moving) = scenes.get(scene) else { return scene };
+        let range = moving.index..moving.end;
+        let target = scenes.get(before).map_or(self.blocks.len(), |other| other.index);
+        if target >= range.start && target <= range.end {
+            return scene;
+        }
+        let moved: Vec<Block> = self.blocks.drain(range.clone()).collect();
+        let at = if target > range.start { target - moved.len() } else { target };
+        self.blocks.splice(at..at, moved);
+        self.scenes().iter().position(|other| other.index == at).unwrap_or(scene)
     }
 
     pub fn kinds(&self) -> Vec<String> {

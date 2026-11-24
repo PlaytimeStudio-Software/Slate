@@ -103,6 +103,7 @@ fn mixed() -> Script {
     }
     let mut script = Script::new("Mixed");
     script.blocks = vec![block];
+    script.normalize();
     script
 }
 
@@ -186,4 +187,31 @@ fn templates_start_with_their_own_structure() {
     let mut letter = slate_core::templates::create("Screenplay");
     letter.options.page = slate_core::model::PageSize::A4;
     assert!(String::from_utf8_lossy(&slate_core::pdf::export(&letter)).contains("/MediaBox [0 0 595 842]"));
+}
+
+#[test]
+fn scenes_move_with_everything_under_their_heading() {
+    let mut script = Script::new("Order");
+    script.blocks = ["ONE", "TWO", "THREE"].iter().flat_map(|name| [Block::new(SCENE_HEADING, &format!("INT. {name} - DAY")), Block::new(ACTION, name)]).collect();
+    script.blocks.insert(0, Block::new(TRANSITION, "FADE IN:"));
+    let order = |script: &Script| script.blocks.iter().map(|block| block.text.clone()).collect::<Vec<_>>().join(",");
+    assert_eq!(script.move_scene(0, 3), 2);
+    assert_eq!(order(&script), "FADE IN:,INT. TWO - DAY,TWO,INT. THREE - DAY,THREE,INT. ONE - DAY,ONE");
+    assert_eq!(script.move_scene(2, 0), 0);
+    assert_eq!(order(&script), "FADE IN:,INT. ONE - DAY,ONE,INT. TWO - DAY,TWO,INT. THREE - DAY,THREE");
+    assert_eq!(script.move_scene(1, 2), 1);
+}
+
+#[test]
+fn every_paragraph_and_beat_gets_its_own_id() {
+    let mut script = Script::new("Ids");
+    script.blocks = vec![Block::new(SCENE_HEADING, "A"), Block::new(SCENE_HEADING, "B")];
+    script.blocks[1].id = 5;
+    script.beats.push(slate_core::Beat { id: 5, ..Default::default() });
+    script.ensure_ids();
+    let mut ids: Vec<u32> = script.blocks.iter().map(|block| block.id).chain(script.beats.iter().map(|beat| beat.id)).collect();
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), 3);
+    assert!(!ids.contains(&0));
 }

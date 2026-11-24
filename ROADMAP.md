@@ -63,10 +63,13 @@ Each phase ends with its features covered by tests in the crate that owns them a
 - System clipboard support was switched on, so copy and paste now work with other programs.
 - Split view moves to phase 6, where the cards and outline it shows are built.
 
-### Phase 6: Story tools (medium to large)
-- Beat board with drag, colors and links to scenes; archived beats.
-- Outline editor, story structure view, beat connections.
-- Scene cards with drag reorder, summaries and colors.
+### Phase 6: Story tools (done)
+- Beat board (View tab): beats in act columns, dragged between acts and reordered; each beat has a title, text, color, a linked scene and "leads to" connections drawn as arrows; archive and restore; acts can be renamed and added.
+- Scene cards: one card per scene with color, page, length and summary; drag a card onto another to move the whole scene; double-click opens it in the script.
+- Outline: every scene with editable heading and summary, its linked beats, and up/down moves.
+- Story structure: a bar across the script's pages with scenes in their colors and beats at their linked scene, plus beats listed by act with their page.
+- Split view shows the page beside any of these views.
+- Not done: printing scene cards.
 
 ### Phase 7: Production (large)
 - Revision sets with the standard color sequence, revision marks in the margin, track changes.
@@ -92,7 +95,7 @@ Each phase ends with its features covered by tests in the crate that owns them a
 | 3 Editing depth (done) | 2 | medium |
 | 4 Files and formats (done) | 3 | medium |
 | 5 Views and writing modes (done) | none | small to medium |
-| 6 Story tools | none | medium to large |
+| 6 Story tools (done) | none | medium to large |
 | 7 Production | 3, 4 | large |
 | 8 Platform and distribution | 1 | medium |
 | 9 Collaboration | 3, hosted server | large |
