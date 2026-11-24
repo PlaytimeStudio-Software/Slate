@@ -6,7 +6,7 @@ Slate is Playtime Studio's desktop screenwriting application. It is a native Rus
 
 Installers are built by the **Build installers** workflow. In the repository's **Actions** tab, open that workflow, select **Run workflow**, and download the artifact for your system when it finishes. Pushing a tag that starts with `v` runs the same build.
 
-- **Windows:** `Slate Setup <version>.exe`, a setup program that shows a welcome page and the license agreement, which must be accepted to install.
+- **Windows:** `Slate Setup <version>.exe`, a setup program that shows a welcome page and the license agreement, which must be accepted to install, then asks whether to install for everyone who uses the computer or only for the current user. Installing for everyone asks for administrator approval.
 - **macOS and Linux:** the `slate` program file. Packaged installers for these systems are on the roadmap.
 
 The builds are not code-signed, so Windows SmartScreen and macOS Gatekeeper warn on first launch.
