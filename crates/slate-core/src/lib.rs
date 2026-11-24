@@ -6,6 +6,7 @@ pub mod paginate;
 pub mod pdf;
 pub mod pdf_import;
 pub mod rtf;
+pub mod stats;
 pub mod templates;
 
 pub use model::{Beat, Block, Script, Style, TitlePage};

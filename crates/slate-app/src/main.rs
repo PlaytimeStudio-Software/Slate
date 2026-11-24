@@ -3,6 +3,7 @@
 mod editor;
 mod files;
 mod icons;
+mod speech;
 mod spelling;
 mod suggest;
 mod view;
@@ -20,7 +21,7 @@ use view::{PageView, Palette};
 
 const TABS: [&str; 8] = ["Home", "File", "Edit", "Insert", "View", "Format", "Tools", "Help"];
 const SYMBOLS: [&str; 30] = ["©", "®", "™", "•", "—", "–", "…", "§", "¶", "†", "‡", "°", "±", "×", "÷", "½", "¼", "¾", "€", "£", "¥", "¢", "“", "”", "‘", "’", "«", "»", "♪", "♥"];
-const SHORTCUTS: [(&str, &str); 20] = [
+const SHORTCUTS: [(&str, &str); 21] = [
     ("Tab", "Move to the element that usually comes next, or accept a suggestion"),
     ("Shift + Tab", "Step back through the elements"),
     ("Enter", "Start the next paragraph; on an empty line, choose an element"),
@@ -36,6 +37,7 @@ const SHORTCUTS: [(&str, &str); 20] = [
     ("Ctrl or Cmd + Shift + S", "Save as"),
     ("Ctrl or Cmd + A", "Select all"),
     ("Ctrl or Cmd + F", "Find and replace"),
+    ("Ctrl or Cmd + Shift + F", "Focus mode"),
     ("Ctrl + Left or Right (Option on a Mac)", "Move by word"),
     ("Ctrl or Cmd + Home or End", "Go to the start or end of the script"),
     ("Page Up, Page Down", "Move a page at a time"),
@@ -66,6 +68,8 @@ enum Action {
     Dark,
     Print,
     Spelling,
+    Focus,
+    Typewriter,
     Find,
     Show(Modal),
 }
@@ -89,6 +93,9 @@ enum Modal {
     Alternates,
     Symbols,
     Templates,
+    Statistics,
+    ReadAloud,
+    Sprint,
     PageSetup,
     Versions,
     Discard(Pending),
@@ -113,6 +120,10 @@ struct App {
     alternate: String,
     versioned: u64,
     versioned_at: f64,
+    focus: bool,
+    reader: speech::Reader,
+    sprint: Option<(f64, usize, u32)>,
+    sprint_minutes: u32,
 }
 
 fn rgb(hex: u32) -> Color32 {
@@ -192,6 +203,11 @@ fn pick(ui: &mut egui::Ui, chosen: &mut Option<Action>, items: &[(Icon, &str, Ac
     }
 }
 
+fn clock(seconds: f64) -> String {
+    let seconds = seconds.max(0.0) as u64;
+    format!("{}:{:02}", seconds / 60, seconds % 60)
+}
+
 fn plural(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
@@ -241,6 +257,10 @@ impl App {
             alternate: String::new(),
             versioned: 0,
             versioned_at: 0.0,
+            focus: false,
+            reader: speech::Reader::default(),
+            sprint: None,
+            sprint_minutes: 15,
         };
         spelling::load_in_background();
         if let Some(path) = argument {
@@ -346,7 +366,9 @@ impl App {
         if !self.pages.has_focus(ui) {
             return;
         }
-        if pressed(command, Key::F) || pressed(command, Key::H) {
+        if pressed(shifted, Key::F) {
+            self.focus = !self.focus;
+        } else if pressed(command, Key::F) || pressed(command, Key::H) {
             self.finding = true;
             self.find_focus = true;
             if let Some(word) = Some(self.editor.selected_text()).filter(|text| !text.is_empty() && !text.contains('\n')) {
@@ -453,6 +475,8 @@ impl App {
             Action::Notes => self.settings.notes = !self.settings.notes,
             Action::Dark => self.settings.dark = !self.settings.dark,
             Action::Spelling => self.settings.spelling = !self.settings.spelling,
+            Action::Focus => self.focus = !self.focus,
+            Action::Typewriter => self.settings.typewriter = !self.settings.typewriter,
             Action::Find => {
                 self.finding = true;
                 self.find_focus = true;
@@ -542,10 +566,22 @@ impl App {
                     (Icon::Spelling, "Spelling", Action::Spelling, self.settings.spelling, true),
                     (Icon::Find, "Find and replace", Action::Find, self.finding, true),
                 ]));
-                group(ui, "Script", |ui| pick(ui, &mut chosen, &[(Icon::Characters, "Characters", Action::Show(Modal::Characters), false, true)]));
+                group(ui, "Script", |ui| pick(ui, &mut chosen, &[
+                    (Icon::Characters, "Characters", Action::Show(Modal::Characters), false, true),
+                    (Icon::Elements, "Statistics", Action::Show(Modal::Statistics), false, true),
+                ]));
+                group(ui, "Writing", |ui| pick(ui, &mut chosen, &[
+                    (Icon::Shortcuts, "Read aloud", Action::Show(Modal::ReadAloud), false, true),
+                    (Icon::Options, "Sprint timer", Action::Show(Modal::Sprint), self.sprint.is_some(), true),
+                ]));
             }
             "View" => {
                 group(ui, "Panels", |ui| pick(ui, &mut chosen, &panels));
+                group(ui, "Writing", |ui| pick(ui, &mut chosen, &[
+                    (Icon::Navigator, "Focus mode", Action::Focus, self.focus, true),
+                    (Icon::Elements, "Typewriter", Action::Typewriter, self.settings.typewriter, true),
+                    (Icon::Characters, "Statistics", Action::Show(Modal::Statistics), false, true),
+                ]));
                 group(ui, "Window", |ui| pick(ui, &mut chosen, &[
                     (Icon::Dark, "Dark mode", Action::Dark, self.settings.dark, true),
                     (Icon::Welcome, "Welcome", Action::Show(Modal::Welcome), false, true),
@@ -698,6 +734,11 @@ impl App {
             ui.weak(scene.map_or("No scene".to_string(), |scene| format!("Scene {} · {}", scene.number, scene.title)));
             ui.weak(format!("Page {} of {}", self.pages.layout.page_of(self.editor.caret.block), self.pages.layout.pagination.pages.len()));
             ui.weak(format!("{} · {}", counted(script.word_count(), "word"), counted(scenes.len(), "scene")));
+            if let Some((end, start, _)) = self.sprint {
+                let now = ui.input(|input| input.time);
+                ui.label(format!("Sprint {} · {}", clock(end - now), counted(self.editor.script.word_count().saturating_sub(start), "word")));
+                ui.ctx().request_repaint_after_secs(1.0);
+            }
             if let Some((text, _)) = &self.message {
                 ui.label(text);
             }
@@ -801,6 +842,130 @@ impl App {
                 if contd != self.editor.script.options.auto_contd {
                     self.editor.edit_script(|script| script.options.auto_contd = contd);
                 }
+            }
+            Modal::Statistics => {
+                let statistics = slate_core::stats::compute(&self.editor.script);
+                window("Statistics").show(ui.ctx(), |ui| {
+                    ui.set_width(560.0);
+                    ui.horizontal(|ui| {
+                        for (value, label) in [(statistics.pages, "pages"), (statistics.scenes.len(), "scenes"), (statistics.words, "words"), (statistics.speakers.len(), "speaking parts")] {
+                            ui.vertical(|ui| {
+                                ui.label(RichText::new(value.to_string()).size(26.0));
+                                ui.weak(label);
+                            });
+                            ui.add_space(24.0);
+                        }
+                    });
+                    ui.separator();
+                    let bar = |ui: &mut egui::Ui, label: &str, value: usize, total: usize| {
+                        ui.horizontal(|ui| {
+                            ui.add_sized([150.0, 18.0], egui::Label::new(label).truncate());
+                            let (rect, _) = ui.allocate_exact_size(Vec2::new(260.0, 12.0), egui::Sense::hover());
+                            ui.painter().rect_filled(rect, 3.0, ui.visuals().faint_bg_color);
+                            let share = if total == 0 { 0.0 } else { value as f32 / total as f32 };
+                            ui.painter().rect_filled(egui::Rect::from_min_size(rect.min, Vec2::new(rect.width() * share, rect.height())), 3.0, rgb(0x6b7280));
+                            ui.weak(format!("{value}"));
+                        });
+                    };
+                    egui::ScrollArea::vertical().max_height(460.0).show(ui, |ui| {
+                        ui.strong("Dialogue by character (words)");
+                        let total: usize = statistics.speakers.iter().map(|speaker| speaker.words).sum();
+                        for speaker in &statistics.speakers {
+                            bar(ui, &format!("{} · {}", speaker.name, counted(speaker.speeches, "speech")), speaker.words, total);
+                        }
+                        ui.add_space(8.0);
+                        ui.strong("Scenes by setting");
+                        let scenes = statistics.scenes.len();
+                        bar(ui, "Interior", statistics.interior, scenes);
+                        bar(ui, "Exterior", statistics.exterior, scenes);
+                        bar(ui, "Interior and exterior", statistics.both, scenes);
+                        ui.add_space(8.0);
+                        ui.strong("Scenes by time of day");
+                        bar(ui, "Day", statistics.day, scenes);
+                        bar(ui, "Night", statistics.night, scenes);
+                        bar(ui, "Other", statistics.other_time, scenes);
+                        ui.add_space(8.0);
+                        ui.strong("Scene lengths (eighths of a page)");
+                        let longest = statistics.scenes.iter().map(|scene| scene.2).max().unwrap_or(1);
+                        for (number, title, length) in &statistics.scenes {
+                            bar(ui, &format!("{number}. {title}"), *length, longest);
+                        }
+                    });
+                    if ui.button("Close").clicked() {
+                        next = Some((Modal::None, None));
+                    }
+                });
+            }
+            Modal::ReadAloud => {
+                let mut request = None;
+                let speaking = self.reader.speaking();
+                window("Read aloud").show(ui.ctx(), |ui| {
+                    ui.set_width(360.0);
+                    ui.weak("Reads with the computer's built-in voice.");
+                    ui.horizontal(|ui| {
+                        if ui.button("Current scene").clicked() {
+                            request = Some(0);
+                        }
+                        if ui.button("From the caret").clicked() {
+                            request = Some(1);
+                        }
+                        if ui.button("Whole script").clicked() {
+                            request = Some(2);
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        if ui.add_enabled(speaking, egui::Button::new("Stop")).clicked() {
+                            self.reader.stop();
+                        }
+                        if speaking {
+                            ui.weak("Reading...");
+                            ui.ctx().request_repaint_after_secs(0.5);
+                        }
+                    });
+                    if ui.button("Close").clicked() {
+                        next = Some((Modal::None, None));
+                    }
+                });
+                if let Some(scope) = request {
+                    let script = &self.editor.script;
+                    let caret = self.editor.caret.block;
+                    let scene = script.scenes().into_iter().rev().find(|scene| scene.index <= caret);
+                    let range = match (scope, scene) {
+                        (0, Some(scene)) => scene.index..scene.end,
+                        (1, _) => caret..script.blocks.len(),
+                        _ => 0..script.blocks.len(),
+                    };
+                    let text: Vec<String> = script.blocks[range].iter().filter(|block| !block.text.trim().is_empty()).map(|block| {
+                        if block.kind == CHARACTER { format!("{}.", slate_core::layout::speaker(&block.text).to_lowercase()) } else { block.text.clone() }
+                    }).collect();
+                    if let Err(error) = self.reader.speak(&text.join("\n")) {
+                        self.say(ui, error);
+                    }
+                }
+            }
+            Modal::Sprint => {
+                let now = ui.input(|input| input.time);
+                window("Sprint timer").show(ui.ctx(), |ui| {
+                    ui.set_width(320.0);
+                    match self.sprint {
+                        Some((end, start, _)) => {
+                            ui.label(format!("{} left · {} written", clock(end - now), counted(self.editor.script.word_count().saturating_sub(start), "word")));
+                            if ui.button("End sprint").clicked() {
+                                self.sprint = None;
+                            }
+                        }
+                        None => {
+                            ui.add(egui::Slider::new(&mut self.sprint_minutes, 5..=90).text("minutes"));
+                            if ui.button("Start").clicked() {
+                                self.sprint = Some((now + f64::from(self.sprint_minutes) * 60.0, self.editor.script.word_count(), self.sprint_minutes));
+                                next = Some((Modal::None, None));
+                            }
+                        }
+                    }
+                    if ui.button("Close").clicked() {
+                        next = Some((Modal::None, None));
+                    }
+                });
             }
             Modal::Templates => {
                 window("New screenplay").show(ui.ctx(), |ui| {
@@ -1191,6 +1356,9 @@ impl eframe::App for App {
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(title));
         if self.modal == Modal::None {
             self.shortcuts(ui);
+        } else if ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
+            self.modal = Modal::None;
+            self.pages.focus = true;
         }
         if let Some((_, since)) = &self.message {
             if ui.input(|input| input.time) - since > 4.0 {
@@ -1201,14 +1369,31 @@ impl eframe::App for App {
         self.editor.smart_quotes = self.settings.smart_quotes;
         self.editor.smart_dashes = self.settings.smart_dashes;
         self.pages.spelling = self.settings.spelling;
-        self.pages.layout.refresh(&self.editor);
-        egui::Panel::top("top").show(ui, |ui| self.top(ui));
-        egui::Panel::bottom("status").show(ui, |ui| self.status(ui));
-        if self.settings.navigator {
-            egui::Panel::left("navigator").default_size(250.0).show(ui, |ui| self.navigator(ui));
+        self.pages.typewriter = self.settings.typewriter;
+        if let Some((end, start, minutes)) = self.sprint {
+            if ui.input(|input| input.time) >= end {
+                self.sprint = None;
+                let written = self.editor.script.word_count().saturating_sub(start);
+                self.say(ui, format!("Sprint over: {} in {minutes} minutes", counted(written, "word")));
+            }
         }
-        if self.settings.notes {
-            egui::Panel::right("notes").default_size(250.0).show(ui, |ui| self.notes(ui));
+
+        self.pages.layout.refresh(&self.editor);
+        if self.focus {
+            egui::Area::new(egui::Id::unique("leave-focus")).anchor(egui::Align2::RIGHT_TOP, Vec2::new(-24.0, 12.0)).order(egui::Order::Foreground).show(ui.ctx(), |ui| {
+                if ui.button("Exit focus mode").on_hover_text("Ctrl or Cmd + Shift + F").clicked() {
+                    self.focus = false;
+                }
+            });
+        } else {
+            egui::Panel::top("top").show(ui, |ui| self.top(ui));
+            egui::Panel::bottom("status").show(ui, |ui| self.status(ui));
+            if self.settings.navigator {
+                egui::Panel::left("navigator").default_size(250.0).show(ui, |ui| self.navigator(ui));
+            }
+            if self.settings.notes {
+                egui::Panel::right("notes").default_size(250.0).show(ui, |ui| self.notes(ui));
+            }
         }
         let colors = palette(self.settings.dark);
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {

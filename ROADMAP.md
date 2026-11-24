@@ -54,12 +54,14 @@ Each phase ends with its features covered by tests in the crate that owns them a
 - Moved to phase 7, where the features themselves are built: Final Draft round trip of revisions, locked pages, notes and tags.
 - Not covered: scanned (image-only) PDFs, which need text recognition.
 
-### Phase 5: Views and writing modes (small to medium)
-- Focus mode and typewriter scrolling.
-- Statistics view: pages per scene, dialogue share per character, interior/exterior and day/night split.
-- Read aloud and sprint timer.
-- Split view: page beside cards or outline.
-- Accessibility pass: full keyboard reach, contrast, screen reader labels.
+### Phase 5: Views and writing modes (done)
+- Focus mode (View tab or Ctrl/Cmd+Shift+F) shows only the page; typewriter scrolling keeps the caret line in the middle of the window.
+- Statistics: pages, scenes, words, speaking parts, dialogue per character, interior/exterior and day/night splits, scene lengths.
+- Read aloud with the computer's own voice (Windows speech, macOS `say`, eSpeak or Speech Dispatcher on Linux): current scene, from the caret, or the whole script. One voice for everyone; voices per character are not done.
+- Sprint timer in the status bar with words written, and a summary when it ends.
+- Accessibility: the window exposes its controls to screen readers, and the page is announced as the screenplay text area. A full keyboard and contrast pass is still to do.
+- System clipboard support was switched on, so copy and paste now work with other programs.
+- Split view moves to phase 6, where the cards and outline it shows are built.
 
 ### Phase 6: Story tools (medium to large)
 - Beat board with drag, colors and links to scenes; archived beats.
@@ -89,7 +91,7 @@ Each phase ends with its features covered by tests in the crate that owns them a
 | 2 Typing aids (done) | none | small |
 | 3 Editing depth (done) | 2 | medium |
 | 4 Files and formats (done) | 3 | medium |
-| 5 Views and writing modes | none | small to medium |
+| 5 Views and writing modes (done) | none | small to medium |
 | 6 Story tools | none | medium to large |
 | 7 Production | 3, 4 | large |
 | 8 Platform and distribution | 1 | medium |

@@ -132,6 +132,7 @@ pub struct PageView {
     speller: Speller,
     context: Option<(Pos, Pos, String)>,
     pub spelling: bool,
+    pub typewriter: bool,
 }
 
 enum Choice {
@@ -429,6 +430,7 @@ impl PageView {
             if !response.has_focus() {
                 self.popup = None;
             }
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Screenplay pages"));
             if response.has_focus() {
                 ui.memory_mut(|memory| memory.set_focus_lock_filter(id, egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: false }));
                 self.keys(ui, editor);
@@ -535,7 +537,11 @@ impl PageView {
                     ui.ctx().request_repaint_after_secs(0.3);
                 }
                 if self.reveal {
-                    ui.scroll_to_rect(caret.expand2(Vec2::new(cell.x * 4.0, cell.y * 3.0)), None);
+                    if self.typewriter {
+                        ui.scroll_to_rect(caret, Some(egui::Align::Center));
+                    } else {
+                        ui.scroll_to_rect(caret.expand2(Vec2::new(cell.x * 4.0, cell.y * 3.0)), None);
+                    }
                     self.reveal = false;
                 }
                 if self.popup.as_ref().is_some_and(|popup| popup.at != editor.caret) {
