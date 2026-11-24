@@ -206,19 +206,58 @@ pub struct Beat {
     pub archived: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Placement {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PageSize {
+    #[default]
+    Letter,
+    A4,
+}
+
+impl PageSize {
+    pub fn lines(self) -> usize {
+        match self {
+            PageSize::Letter => 54,
+            PageSize::A4 => 57,
+        }
+    }
+
+    pub fn inches(self) -> (f32, f32) {
+        match self {
+            PageSize::Letter => (8.5, 11.0),
+            PageSize::A4 => (8.27, 11.69),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Format {
+    #[default]
+    Screenplay,
+    Multicam,
+    StagePlay,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CustomElement {
     pub name: String,
     pub indent: usize,
     pub width: usize,
-    pub right: bool,
+    pub align: Placement,
     pub uppercase: bool,
 }
 
 impl Default for CustomElement {
     fn default() -> Self {
-        Self { name: String::new(), indent: 0, width: 60, right: false, uppercase: false }
+        Self { name: String::new(), indent: 0, width: 60, align: Placement::Left, uppercase: false }
     }
 }
 
@@ -226,11 +265,13 @@ impl Default for CustomElement {
 #[serde(default)]
 pub struct ScriptOptions {
     pub auto_contd: bool,
+    pub page: PageSize,
+    pub format: Format,
 }
 
 impl Default for ScriptOptions {
     fn default() -> Self {
-        Self { auto_contd: true }
+        Self { auto_contd: true, page: PageSize::Letter, format: Format::Screenplay }
     }
 }
 
@@ -303,7 +344,9 @@ impl Script {
     }
 
     pub fn shows_capitals(&self, block: &Block) -> bool {
-        block.is_capitalized() || self.custom(&block.kind).is_some_and(|element| element.uppercase)
+        block.is_capitalized()
+            || self.custom(&block.kind).is_some_and(|element| element.uppercase)
+            || (self.options.format == Format::Multicam && block.kind == ACTION)
     }
 
     pub fn word_count(&self) -> usize {

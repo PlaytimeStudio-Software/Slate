@@ -45,13 +45,14 @@ Each phase ends with its features covered by tests in the crate that owns them a
 - Input-method composition is wired in but untested; it needs checking with a Chinese or Japanese input method on a real machine.
 - Known limit: in Fountain, two differently emphasized runs that touch (for example bold directly followed by italic) cannot be written unambiguously and may read back as plain text.
 
-### Phase 4: Files and formats (medium)
-- Open `.slate` and `.fdx` files by double-click (file association in the setup).
-- Timed autosave with restorable versions; templates for new scripts (feature, TV half-hour, one-hour, multicam, stage play) with their own margins.
-- PDF import; RTF export.
-- A4 page size.
-- Final Draft fidelity: scene numbers, revisions, locked pages, notes, tags and unknown elements preserved on round trip.
-- Print directly from the app.
+### Phase 4: Files and formats (done)
+- `.slate` files open on double-click and Slate appears under "Open with" for `.fdx` and `.fountain` (registered by the Windows setup; Final Draft keeps `.fdx` if it is installed).
+- A copy of the script is kept every five minutes while writing (40 kept); File > Versions restores one, and the restore can be undone.
+- New scripts start from a template: screenplay, TV one-hour, TV half-hour, multicam sitcom, stage play. Page setup switches between US Letter and A4 and between screenplay, multicam and stage-play formats.
+- PDF import (text PDFs; reads Slate's own PDFs back exactly, including speeches split across pages); RTF export.
+- Print opens the PDF in the system's PDF viewer, which prints it.
+- Moved to phase 7, where the features themselves are built: Final Draft round trip of revisions, locked pages, notes and tags.
+- Not covered: scanned (image-only) PDFs, which need text recognition.
 
 ### Phase 5: Views and writing modes (small to medium)
 - Focus mode and typewriter scrolling.
@@ -87,7 +88,7 @@ Each phase ends with its features covered by tests in the crate that owns them a
 | 1 Windows check and polish (icons done) | none | small |
 | 2 Typing aids (done) | none | small |
 | 3 Editing depth (done) | 2 | medium |
-| 4 Files and formats | inline styling from 3 for full Final Draft fidelity | medium |
+| 4 Files and formats (done) | 3 | medium |
 | 5 Views and writing modes | none | small to medium |
 | 6 Story tools | none | medium to large |
 | 7 Production | 3, 4 | large |

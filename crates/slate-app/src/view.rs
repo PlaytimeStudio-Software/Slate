@@ -337,7 +337,8 @@ impl PageView {
     pub fn show(&mut self, ui: &mut egui::Ui, editor: &mut Editor, zoom: f32, palette: &Palette) {
         let inch = 96.0 * zoom;
         let cell = Vec2::new(inch / 10.0, inch / 6.0);
-        let page_size = PAGE_INCHES * inch;
+        let (paper_width, paper_height) = editor.script.options.page.inches();
+        let page_size = Vec2::new(paper_width, paper_height) * inch;
         let id = ui.scope_id().with("pages");
         self.id = Some(id);
         self.width = ui.available_width();
@@ -446,7 +447,7 @@ impl PageView {
                 painter.rect_filled(rect, 0.0, palette.paper);
                 if page > 0 {
                     let label = format!("{}.", self.layout.pagination.pages[page].number);
-                    painter.text(rect.min + Vec2::new(7.5, 0.5) * inch, Align2::RIGHT_TOP, label, FontId::new(font_size, family(&Style::default())), palette.ink);
+                    painter.text(rect.min + Vec2::new(LEFT_MARGIN + 6.0, 0.5) * inch, Align2::RIGHT_TOP, label, FontId::new(font_size, family(&Style::default())), palette.ink);
                 }
             }
             let spell = self.spelling && Speller::ready();
@@ -504,7 +505,7 @@ impl PageView {
                     }
                 }
                 if block.is_some_and(|block| !block.note.is_empty()) && line.start == 0 {
-                    let page_right = origin(line.page).x + (PAGE_INCHES.x - LEFT_MARGIN) * inch;
+                    let page_right = origin(line.page).x + (paper_width - LEFT_MARGIN) * inch;
                     let mark = Rect::from_center_size(Pos2::new(page_right - 0.45 * inch, rect.center().y), Vec2::splat(cell.y));
                     icons::paint(painter, mark, Icon::Note, palette.note);
                 }

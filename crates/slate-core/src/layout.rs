@@ -1,6 +1,5 @@
 use crate::model::*;
 
-pub const PAGE_LINES: usize = 54;
 pub const PAGE_COLUMNS: usize = 60;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,8 +22,21 @@ const fn settings(indent: usize, width: usize, space: usize, align: Align) -> Se
 }
 
 pub fn screenplay_settings(kind: &str, centered: bool) -> Settings {
+    format_settings(kind, centered, Format::Screenplay)
+}
+
+pub fn format_settings(kind: &str, centered: bool, format: Format) -> Settings {
     if centered {
         return settings(0, 60, 1, Align::Center);
+    }
+    if format == Format::StagePlay {
+        return match kind {
+            SCENE_HEADING | CHARACTER => settings(0, 60, if kind == CHARACTER { 0 } else { 1 }, Align::Center),
+            ACTION => settings(25, 35, 1, Align::Left),
+            PARENTHETICAL => settings(15, 30, 0, Align::Left),
+            TRANSITION => settings(24, 36, 1, Align::Right),
+            _ => settings(0, 60, 1, Align::Left),
+        };
     }
     match kind {
         CHARACTER => settings(22, 34, 0, Align::Left),
@@ -87,9 +99,14 @@ pub fn block_settings(script: &Script, index: usize) -> Settings {
         (Some(role), _) => dual_settings(&block.kind, role == DualRole::Right),
         (None, Some(element)) => {
             let indent = element.indent.min(PAGE_COLUMNS - 10);
-            settings(indent, element.width.clamp(10, PAGE_COLUMNS - indent), 1, if element.right { Align::Right } else { Align::Left })
+            let align = match element.align {
+                Placement::Left => Align::Left,
+                Placement::Center => Align::Center,
+                Placement::Right => Align::Right,
+            };
+            settings(indent, element.width.clamp(10, PAGE_COLUMNS - indent), 1, align)
         }
-        (None, None) => screenplay_settings(&block.kind, block.centered),
+        (None, None) => format_settings(&block.kind, block.centered, script.options.format),
     };
     let next_is_parenthetical = script.blocks.get(index + 1).is_some_and(|next| next.kind == PARENTHETICAL);
     if block.kind == DIALOGUE && next_is_parenthetical {

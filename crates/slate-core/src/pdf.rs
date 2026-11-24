@@ -4,7 +4,6 @@ use crate::paginate::{column, paginate};
 const FONTS: [&str; 4] = ["Courier", "Courier-Bold", "Courier-Oblique", "Courier-BoldOblique"];
 const COLUMN: f32 = 7.2;
 const LEFT: f32 = 108.0;
-const FIRST_BASELINE: f32 = 710.5;
 
 fn windows_1252(character: char) -> u8 {
     match character {
@@ -28,12 +27,12 @@ fn text_at(stream: &mut Vec<u8>, font: usize, x: f32, y: f32, text: &str) {
 }
 
 fn centered(stream: &mut Vec<u8>, font: usize, y: f32, text: &str) {
-    text_at(stream, font, 306.0 - text.chars().count() as f32 * COLUMN / 2.0, y, text);
+    text_at(stream, font, LEFT + 216.0 - text.chars().count() as f32 * COLUMN / 2.0, y, text);
 }
 
-fn title_stream(script: &Script, page: &TitlePage) -> Vec<u8> {
+fn title_stream(script: &Script, page: &TitlePage, height: f32) -> Vec<u8> {
     let mut stream = Vec::new();
-    let mut y = 540.0;
+    let mut y = height - 252.0;
     centered(&mut stream, 1, y, &script.title.to_uppercase());
     y -= 36.0;
     let credit = if page.credit.is_empty() && !page.author.is_empty() { "Written by" } else { &page.credit };
@@ -52,20 +51,23 @@ fn title_stream(script: &Script, page: &TitlePage) -> Vec<u8> {
 }
 
 pub fn export(script: &Script) -> Vec<u8> {
+    let (width, height) = script.options.page.inches();
+    let (width, height) = (width * 72.0, height * 72.0);
+    let first_baseline = height - 81.5;
     let mut streams: Vec<Vec<u8>> = Vec::new();
     if let Some(page) = &script.title_page {
-        streams.push(title_stream(script, page));
+        streams.push(title_stream(script, page, height));
     }
     for (position, page) in paginate(script, false).pages.iter().enumerate() {
         let mut stream = Vec::new();
         if position > 0 {
             let label = format!("{}.", page.number);
-            text_at(&mut stream, 0, 540.0 - label.chars().count() as f32 * COLUMN, 750.0, &label);
+            text_at(&mut stream, 0, LEFT + 432.0 - label.chars().count() as f32 * COLUMN, height - 42.0, &label);
         }
         for entry in &page.entries {
             for (offset, line) in entry.lines.iter().enumerate() {
                 let x = LEFT + column(entry, line) as f32 * COLUMN;
-                let y = FIRST_BASELINE - (entry.line - 1 + offset) as f32 * 12.0;
+                let y = first_baseline - (entry.line - 1 + offset) as f32 * 12.0;
                 let characters: Vec<char> = line.chars().collect();
                 let styles = &entry.styles[offset];
                 let mut start = 0;
@@ -103,7 +105,7 @@ pub fn export(script: &Script) -> Vec<u8> {
     }
     let resources = (0..FONTS.len()).map(|font| format!("/F{} {} 0 R", font + 1, font + 3)).collect::<Vec<_>>().join(" ");
     for (page, stream) in streams.iter().enumerate() {
-        objects.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << {resources} >> >> /Contents {} 0 R >>", page_ids[page] + 1).into_bytes());
+        objects.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width:.0} {height:.0}] /Resources << /Font << {resources} >> >> /Contents {} 0 R >>", page_ids[page] + 1).into_bytes());
         let mut content = format!("<< /Length {} >>\nstream\n", stream.len()).into_bytes();
         content.extend(stream);
         content.extend(b"endstream");

@@ -159,3 +159,31 @@ fn older_native_files_with_one_style_per_paragraph_still_open() {
     assert_eq!(block.text, "Loud    line");
     assert!(block.styles.iter().all(|style| style.bold) && block.len() == 12);
 }
+
+#[test]
+fn a_slate_pdf_reads_back_as_the_same_screenplay() {
+    let script = fountain::parse(&fixture("long.fountain"), "Long Watch");
+    let read = slate_core::pdf_import::parse(&slate_core::pdf::export(&script), "Long Watch").unwrap();
+    let pairs = |script: &Script| script.blocks.iter().filter(|block| !block.page_break).map(|block| (block.kind.clone(), block.text.to_uppercase())).collect::<Vec<_>>();
+    assert_eq!(pairs(&read), pairs(&script));
+}
+
+#[test]
+fn rtf_export_has_one_page_break_between_pages() {
+    let script = fountain::parse(&fixture("long.fountain"), "Long Watch");
+    let rtf = slate_core::rtf::export(&script);
+    assert!(rtf.starts_with("{\\rtf1") && rtf.ends_with('}'));
+    assert_eq!(rtf.matches("\\page\n").count() + 1, slate_core::paginate::paginate(&script, false).pages.len());
+    assert!(rtf.contains("TOM (CONT'D)"));
+}
+
+#[test]
+fn templates_start_with_their_own_structure() {
+    let hour = slate_core::templates::create("TV one-hour");
+    assert_eq!(hour.blocks.iter().filter(|block| block.kind == "Act Break").count(), 12);
+    let play = slate_core::templates::create("Stage play");
+    assert_eq!(play.options.format, slate_core::model::Format::StagePlay);
+    let mut letter = slate_core::templates::create("Screenplay");
+    letter.options.page = slate_core::model::PageSize::A4;
+    assert!(String::from_utf8_lossy(&slate_core::pdf::export(&letter)).contains("/MediaBox [0 0 595 842]"));
+}

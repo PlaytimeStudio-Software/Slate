@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use slate_core::paginate::plain_text;
-use slate_core::{fdx, fountain, pdf, Script};
+use slate_core::{fdx, fountain, pdf, pdf_import, rtf, Script};
+use std::time::{SystemTime, UNIX_EPOCH};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -93,12 +94,16 @@ fn extension(path: &Path) -> String {
 
 pub fn read(path: &Path) -> Result<(Script, bool), String> {
     let name = path.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
+    if extension(path) == "pdf" {
+        let bytes = fs::read(path).map_err(|error| error.to_string())?;
+        return Ok((pdf_import::parse(&bytes, &name)?, false));
+    }
     let source = fs::read_to_string(path).map_err(|error| error.to_string())?;
     let (script, native) = match extension(path).as_str() {
         "slate" => (Script::from_json(&source)?, true),
         "fdx" => (fdx::parse(&source, &name)?, false),
         "fountain" | "spmd" | "txt" => (fountain::parse(&source, &name), false),
-        _ => return Err("Choose a Slate, Final Draft, Fountain or plain text file.".to_string()),
+        _ => return Err("Choose a Slate, Final Draft, Fountain, plain text or PDF file.".to_string()),
     };
     if script.blocks.is_empty() {
         return Err("The file contains no screenplay paragraphs.".to_string());
@@ -111,6 +116,7 @@ pub fn export(script: &Script, extension: &str) -> Vec<u8> {
         "fdx" => fdx::format(script).into_bytes(),
         "fountain" => fountain::format(script).into_bytes(),
         "pdf" => pdf::export(script),
+        "rtf" => rtf::export(script).into_bytes(),
         _ => plain_text(script).into_bytes(),
     }
 }
@@ -122,9 +128,58 @@ fn file_name(title: &str) -> String {
 }
 
 pub fn pick_open() -> Option<PathBuf> {
-    rfd::FileDialog::new().add_filter("Scripts", &["slate", "fdx", "fountain", "spmd", "txt"]).pick_file()
+    rfd::FileDialog::new().add_filter("Scripts", &["slate", "fdx", "fountain", "spmd", "txt", "pdf"]).pick_file()
 }
 
 pub fn pick_save(title: &str, label: &str, extension: &str) -> Option<PathBuf> {
     rfd::FileDialog::new().add_filter(label, &[extension]).set_file_name(format!("{}.{extension}", file_name(title))).save_file()
+}
+
+pub fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs())
+}
+
+fn versions_directory(key: &str) -> Option<PathBuf> {
+    let directory = data_directory()?.join("versions").join(file_name(key));
+    fs::create_dir_all(&directory).ok()?;
+    Some(directory)
+}
+
+const KEPT_VERSIONS: usize = 40;
+
+pub fn snapshot(script: &Script, key: &str) {
+    let Some(directory) = versions_directory(key) else { return };
+    let _ = fs::write(directory.join(format!("{}.slate", now())), script.to_json());
+    for (_, stale) in versions(key).into_iter().skip(KEPT_VERSIONS) {
+        let _ = fs::remove_file(stale);
+    }
+}
+
+pub fn versions(key: &str) -> Vec<(u64, PathBuf)> {
+    let Some(directory) = versions_directory(key) else { return Vec::new() };
+    let mut found: Vec<(u64, PathBuf)> = fs::read_dir(directory)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| Some((entry.path().file_stem()?.to_str()?.parse().ok()?, entry.path())))
+        .collect();
+    found.sort_by(|left, right| right.0.cmp(&left.0));
+    found
+}
+
+pub fn age(seconds: u64) -> String {
+    let elapsed = now().saturating_sub(seconds);
+    let (amount, unit) = match elapsed {
+        0..60 => return "Just now".to_string(),
+        60..3600 => (elapsed / 60, "minute"),
+        3600..86400 => (elapsed / 3600, "hour"),
+        _ => (elapsed / 86400, "day"),
+    };
+    format!("{amount} {unit}{} ago", if amount == 1 { "" } else { "s" })
+}
+
+pub fn print(script: &Script) -> Result<(), String> {
+    let path = std::env::temp_dir().join(format!("{} (print).pdf", file_name(&script.title)));
+    fs::write(&path, pdf::export(script)).map_err(|error| error.to_string())?;
+    open::that_detached(&path).map_err(|error| error.to_string())
 }

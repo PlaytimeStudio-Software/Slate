@@ -1,4 +1,4 @@
-use slate_core::layout::{auto_contd, Align, PAGE_LINES};
+use slate_core::layout::{auto_contd, Align};
 use slate_core::model::*;
 use slate_core::paginate::{paginate, plain_text, Dual};
 use slate_core::{fountain, pdf, Script};
@@ -51,7 +51,7 @@ fn page_breaks_report_where_a_split_speech_continues() {
     assert!(rest.starts_with(&continued.lines[0]));
     for item in &result.breaks {
         let position = result.pages.iter().position(|page| page.number == item.number).unwrap();
-        assert_eq!(item.fill, PAGE_LINES as isize - result.pages[position - 1].used as isize);
+        assert_eq!(item.fill, result.lines as isize - result.pages[position - 1].used as isize);
     }
 }
 
@@ -92,7 +92,7 @@ fn a_parenthetical_inside_a_speech_follows_the_dialogue_without_a_blank_line() {
 #[test]
 fn custom_elements_use_their_own_margins_and_capitals() {
     let mut script = script(&[("Lyric", "la la la")]);
-    script.custom_elements.push(CustomElement { name: "Lyric".into(), indent: 10, width: 30, right: false, uppercase: true });
+    script.custom_elements.push(CustomElement { name: "Lyric".into(), indent: 10, width: 30, align: Placement::Left, uppercase: true });
     assert_eq!(plain_text(&script), "          LA LA LA");
 }
 

@@ -64,6 +64,7 @@ enum Action {
     Navigator,
     Notes,
     Dark,
+    Print,
     Spelling,
     Find,
     Show(Modal),
@@ -71,7 +72,7 @@ enum Action {
 
 #[derive(Clone, PartialEq)]
 enum Pending {
-    New,
+    New(&'static str),
     Open(Option<PathBuf>),
 }
 
@@ -87,6 +88,9 @@ enum Modal {
     CustomElements,
     Alternates,
     Symbols,
+    Templates,
+    PageSetup,
+    Versions,
     Discard(Pending),
 }
 
@@ -107,6 +111,8 @@ struct App {
     find_focus: bool,
     renames: std::collections::HashMap<String, String>,
     alternate: String,
+    versioned: u64,
+    versioned_at: f64,
 }
 
 fn rgb(hex: u32) -> Color32 {
@@ -233,6 +239,8 @@ impl App {
             find_focus: false,
             renames: std::collections::HashMap::new(),
             alternate: String::new(),
+            versioned: 0,
+            versioned_at: 0.0,
         };
         spelling::load_in_background();
         if let Some(path) = argument {
@@ -283,7 +291,7 @@ impl App {
         }
         self.modal = Modal::None;
         match pending {
-            Pending::New => self.load(Script::blank("Untitled Screenplay"), None),
+            Pending::New(template) => self.load(slate_core::templates::create(template), None),
             Pending::Open(path) => {
                 let Some(path) = path.or_else(files::pick_open) else { return };
                 if let Some(error) = self.open(path) {
@@ -325,7 +333,7 @@ impl App {
             self.save(ui, false);
         }
         if pressed(command, Key::N) {
-            self.start(ui, Pending::New);
+            self.modal = Modal::Templates;
         }
         if pressed(command, Key::O) {
             self.start(ui, Pending::Open(None));
@@ -410,7 +418,12 @@ impl App {
     fn act(&mut self, ui: &egui::Ui, action: Action) {
         self.pages.focus = !matches!(action, Action::Show(_) | Action::TitlePage | Action::Navigator | Action::Notes | Action::Dark | Action::Find);
         match action {
-            Action::New => self.start(ui, Pending::New),
+            Action::New => self.modal = Modal::Templates,
+            Action::Print => {
+                if let Err(error) = files::print(&self.editor.script) {
+                    self.say(ui, format!("Could not open the PDF for printing: {error}"));
+                }
+            }
             Action::Open => self.start(ui, Pending::Open(None)),
             Action::Save => self.save(ui, false),
             Action::SaveAs => self.save(ui, true),
@@ -494,9 +507,15 @@ impl App {
                     (Icon::Export, "Final Draft", Action::Export("Final Draft", "fdx"), false, true),
                     (Icon::Export, "Fountain", Action::Export("Fountain", "fountain"), false, true),
                     (Icon::Export, "Plain text", Action::Export("Plain text", "txt"), false, true),
+                    (Icon::Export, "Rich text", Action::Export("Rich text", "rtf"), false, true),
                     (Icon::Pdf, "PDF", Action::Export("PDF", "pdf"), false, true),
                 ]));
-                group(ui, "Setup", |ui| pick(ui, &mut chosen, &[(Icon::TitlePage, "Title page", Action::TitlePage, false, true)]));
+                group(ui, "Print", |ui| pick(ui, &mut chosen, &[(Icon::Pdf, "Print", Action::Print, false, true)]));
+                group(ui, "Setup", |ui| pick(ui, &mut chosen, &[
+                    (Icon::TitlePage, "Title page", Action::TitlePage, false, true),
+                    (Icon::Options, "Page setup", Action::Show(Modal::PageSetup), false, true),
+                    (Icon::Undo, "Versions", Action::Show(Modal::Versions), false, true),
+                ]));
             }
             "Edit" => {
                 group(ui, "History", |ui| pick(ui, &mut chosen, &[
@@ -705,7 +724,7 @@ impl App {
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         if ui.button("New screenplay").clicked() {
-                            next = Some((Modal::None, Some(Pending::New)));
+                            next = Some((Modal::Templates, None));
                         }
                         if ui.button("Open a file").clicked() {
                             next = Some((Modal::None, Some(Pending::Open(None))));
@@ -781,6 +800,79 @@ impl App {
                 });
                 if contd != self.editor.script.options.auto_contd {
                     self.editor.edit_script(|script| script.options.auto_contd = contd);
+                }
+            }
+            Modal::Templates => {
+                window("New screenplay").show(ui.ctx(), |ui| {
+                    ui.set_width(420.0);
+                    ui.with_layout(Layout::top_down_justified(Align::Min), |ui| {
+                        for template in &slate_core::templates::TEMPLATES {
+                            let label = RichText::new(format!("{}\n{}", template.name, template.description));
+                            if ui.add(egui::Button::new(label).shortcut_text("").min_size(Vec2::new(400.0, 44.0))).clicked() {
+                                next = Some((Modal::None, Some(Pending::New(template.name))));
+                            }
+                        }
+                    });
+                    if ui.button("Cancel").clicked() {
+                        next = Some((Modal::None, None));
+                    }
+                });
+            }
+            Modal::PageSetup => {
+                let mut options = self.editor.script.options.clone();
+                window("Page setup").show(ui.ctx(), |ui| {
+                    ui.set_width(360.0);
+                    ui.strong("Paper");
+                    ui.radio_value(&mut options.page, PageSize::Letter, "US Letter (8.5 x 11 in)");
+                    ui.radio_value(&mut options.page, PageSize::A4, "A4 (210 x 297 mm)");
+                    ui.add_space(6.0);
+                    ui.strong("Format");
+                    ui.radio_value(&mut options.format, Format::Screenplay, "Screenplay");
+                    ui.radio_value(&mut options.format, Format::Multicam, "Multicam (action in capitals)");
+                    ui.radio_value(&mut options.format, Format::StagePlay, "Stage play");
+                    ui.add_space(6.0);
+                    if ui.button("Close").clicked() {
+                        next = Some((Modal::None, None));
+                    }
+                });
+                if options != self.editor.script.options {
+                    self.editor.edit_script(|script| script.options = options);
+                }
+            }
+            Modal::Versions => {
+                let versions = files::versions(&self.version_key());
+                let mut restore = None;
+                window("Versions").show(ui.ctx(), |ui| {
+                    ui.set_width(440.0);
+                    ui.weak("Slate keeps a copy of this script every five minutes while you write. Restoring a version can be undone.");
+                    ui.add_space(6.0);
+                    if versions.is_empty() {
+                        ui.label("No versions yet.");
+                    }
+                    egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                        for (time, path) in &versions {
+                            ui.horizontal(|ui| {
+                                ui.label(files::age(*time));
+                                if let Ok((script, _)) = files::read(path) {
+                                    ui.weak(format!("{} · {}", counted(script.scenes().len(), "scene"), counted(script.word_count(), "word")));
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        if ui.button("Restore").clicked() {
+                                            restore = Some(script);
+                                        }
+                                    });
+                                }
+                            });
+                        }
+                    });
+                    if ui.button("Close").clicked() {
+                        next = Some((Modal::None, None));
+                    }
+                });
+                if let Some(script) = restore {
+                    self.editor.edit_script(|current| *current = script);
+                    self.editor.set_caret(Pos::default(), false);
+                    next = Some((Modal::None, None));
+                    self.say(ui, "Version restored. Undo brings back the previous text.");
                 }
             }
             Modal::Symbols => {
@@ -873,7 +965,7 @@ impl App {
                     ui.weak("Indent and width are in characters; a page line holds 60.");
                     let mut remove = None;
                     egui::Grid::new("custom").num_columns(6).spacing([10.0, 8.0]).show(ui, |ui| {
-                        for label in ["Name", "Indent", "Width", "Right-aligned", "Capitals", ""] {
+                        for label in ["Name", "Indent", "Width", "Alignment", "Capitals", ""] {
                             ui.weak(label);
                         }
                         ui.end_row();
@@ -881,7 +973,11 @@ impl App {
                             ui.add(egui::TextEdit::singleline(&mut element.name).desired_width(150.0));
                             ui.add(egui::DragValue::new(&mut element.indent).range(0..=50));
                             ui.add(egui::DragValue::new(&mut element.width).range(10..=60));
-                            ui.checkbox(&mut element.right, "");
+                            egui::ComboBox::from_id_salt(("align", index)).width(80.0).selected_text(format!("{:?}", element.align)).show_ui(ui, |ui| {
+                                for placement in [Placement::Left, Placement::Center, Placement::Right] {
+                                    ui.selectable_value(&mut element.align, placement, format!("{placement:?}"));
+                                }
+                            });
                             ui.checkbox(&mut element.uppercase, "");
                             if ui.small_button("Delete").clicked() {
                                 remove = Some(index);
@@ -1061,6 +1157,19 @@ impl App {
         }
     }
 
+    fn version_key(&self) -> String {
+        self.path.as_ref().and_then(|path| path.file_stem()).map_or_else(|| self.editor.script.title.clone(), |stem| stem.to_string_lossy().into_owned())
+    }
+
+    fn keep_version(&mut self, now: f64, force: bool) {
+        if self.versioned == self.editor.revision || (!force && now - self.versioned_at < 300.0) {
+            return;
+        }
+        self.versioned = self.editor.revision;
+        self.versioned_at = now;
+        files::snapshot(&self.editor.script, &self.version_key());
+    }
+
     fn store(&mut self) {
         if self.stored == Some(self.editor.revision) {
             return;
@@ -1108,12 +1217,15 @@ impl eframe::App for App {
         self.modals(ui);
         self.find_window(ui);
         self.store();
+        let now = ui.input(|input| input.time);
+        self.keep_version(now, false);
         if self.settings != before {
             self.settings.save();
         }
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.keep_version(f64::MAX, true);
         Session { script: self.editor.script.clone(), path: self.path.clone(), dirty: self.dirty() }.save();
         self.settings.save();
     }

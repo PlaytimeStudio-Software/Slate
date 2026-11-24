@@ -44,9 +44,11 @@ pub struct Pagination {
     pub page_by_block: Vec<String>,
     pub breaks: Vec<Break>,
     pub duals: Vec<Dual>,
+    pub lines: usize,
 }
 
 struct Builder {
+    lines: usize,
     pages: Vec<Page>,
     breaks: Vec<Break>,
 }
@@ -57,7 +59,7 @@ impl Builder {
     }
 
     fn room(&self) -> isize {
-        PAGE_LINES as isize - self.pages.last().expect("there is always a page").used as isize
+        self.lines as isize - self.pages.last().expect("there is always a page").used as isize
     }
 
     fn add_page(&mut self, at: Option<(usize, usize, bool, String)>) {
@@ -125,7 +127,8 @@ fn strip_contd(cue: &str) -> String {
 
 pub fn paginate(script: &Script, include_outline: bool) -> Pagination {
     let blocks = &script.blocks;
-    let mut builder = Builder { pages: vec![Page { number: "1".to_string(), used: 0, entries: Vec::new() }], breaks: Vec::new() };
+    let lines = script.options.page.lines();
+    let mut builder = Builder { lines, pages: vec![Page { number: "1".to_string(), used: 0, entries: Vec::new() }], breaks: Vec::new() };
     let mut page_by_block = vec![String::new(); blocks.len()];
     let mut duals = Vec::new();
     let mut grouped_until = 0;
@@ -183,7 +186,7 @@ pub fn paginate(script: &Script, include_outline: bool) -> Pagination {
         let keeps_next = block.kind == SCENE_HEADING
             || (block.kind == CHARACTER && matches!(next_kind, Some(DIALOGUE) | Some(PARENTHETICAL)))
             || (block.kind == PARENTHETICAL && next_kind == Some(DIALOGUE));
-        let minimum = entry.lines.len().min(PAGE_LINES) + settings.space + if keeps_next { 2 } else { 0 };
+        let minimum = entry.lines.len().min(lines) + settings.space + if keeps_next { 2 } else { 0 };
         let follows_lead = builder.page().entries.last().is_some_and(|previous| [SCENE_HEADING, CHARACTER, PARENTHETICAL].contains(&previous.kind.as_str()));
         let room = builder.room();
         if !builder.page().entries.is_empty() && minimum as isize > room && (!follows_lead || room < 2) {
@@ -218,7 +221,7 @@ pub fn paginate(script: &Script, include_outline: bool) -> Pagination {
             builder.add(entry, settings.space);
         }
     }
-    Pagination { pages: builder.pages, page_by_block, breaks: builder.breaks, duals }
+    Pagination { pages: builder.pages, page_by_block, breaks: builder.breaks, duals, lines }
 }
 
 fn padding(settings: &Settings, line: &str) -> usize {
@@ -266,5 +269,5 @@ pub fn scene_eighths(pagination: &Pagination, scene: &Scene) -> usize {
             }
         }
     }
-    ((lines as f32 / PAGE_LINES as f32 * 8.0).round() as usize).max(1)
+    ((lines as f32 / pagination.lines as f32 * 8.0).round() as usize).max(1)
 }

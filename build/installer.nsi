@@ -226,6 +226,13 @@ Section "Install"
   WriteRegStr SHCTX "${UNINSTALL_KEY}" "QuietUninstallString" "$\"$INSTDIR\Uninstall.exe$\" /S"
   WriteRegDWORD SHCTX "${UNINSTALL_KEY}" "NoModify" 1
   WriteRegDWORD SHCTX "${UNINSTALL_KEY}" "NoRepair" 1
+  WriteRegStr SHCTX "Software\Classes\.slate" "" "Slate.Script"
+  WriteRegStr SHCTX "Software\Classes\Slate.Script" "" "Slate script"
+  WriteRegStr SHCTX "Software\Classes\Slate.Script\DefaultIcon" "" "$INSTDIR\Slate.exe,0"
+  WriteRegStr SHCTX "Software\Classes\Slate.Script\shell\open\command" "" '"$INSTDIR\Slate.exe" "%1"'
+  WriteRegStr SHCTX "Software\Classes\.fdx\OpenWithProgids" "Slate.Script" ""
+  WriteRegStr SHCTX "Software\Classes\.fountain\OpenWithProgids" "Slate.Script" ""
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 SectionEnd
 
 Function un.onInit
@@ -258,4 +265,12 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\${PRODUCT}.lnk"
   Delete "$DESKTOP\${PRODUCT}.lnk"
   DeleteRegKey SHCTX "${UNINSTALL_KEY}"
+  ReadRegStr $0 SHCTX "Software\Classes\.slate" ""
+  ${If} $0 == "Slate.Script"
+    DeleteRegKey SHCTX "Software\Classes\.slate"
+  ${EndIf}
+  DeleteRegKey SHCTX "Software\Classes\Slate.Script"
+  DeleteRegValue SHCTX "Software\Classes\.fdx\OpenWithProgids" "Slate.Script"
+  DeleteRegValue SHCTX "Software\Classes\.fountain\OpenWithProgids" "Slate.Script"
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 SectionEnd
