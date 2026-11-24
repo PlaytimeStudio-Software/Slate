@@ -2,11 +2,13 @@
 
 mod editor;
 mod files;
+mod icons;
 mod view;
 
 use editor::{Editor, Emphasis, Pos};
 use eframe::egui::{self, Align, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, Key, KeyboardShortcut, Layout, Modifiers, RichText, Stroke, Vec2};
 use files::{Session, Settings};
+use icons::Icon;
 use slate_core::model::*;
 use slate_core::paginate::scene_eighths;
 use slate_core::{Script, TitlePage};
@@ -32,13 +34,37 @@ const SHORTCUTS: [(&str, &str); 14] = [
     ("Ctrl or Cmd + C, X, V", "Copy, cut, paste"),
 ];
 
+#[derive(Clone)]
+enum Action {
+    New,
+    Open,
+    Save,
+    SaveAs,
+    Export(&'static str, &'static str),
+    TitlePage,
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+    Emphasis(Emphasis),
+    Kind(&'static str),
+    Dual,
+    Scene,
+    Navigator,
+    Notes,
+    Dark,
+    Show(Modal),
+}
+
 #[derive(Clone, PartialEq)]
 enum Pending {
     New,
     Open(Option<PathBuf>),
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 enum Modal {
     None,
     Welcome,
@@ -119,7 +145,7 @@ fn palette(dark: bool) -> Palette {
 fn group(ui: &mut egui::Ui, title: &str, contents: impl FnOnce(&mut egui::Ui)) {
     ui.vertical(|ui| {
         let buttons = ui.horizontal(|ui| {
-            ui.set_min_height(36.0);
+            ui.set_min_height(56.0);
             contents(ui);
         });
         let width = buttons.response.rect.width();
@@ -129,6 +155,14 @@ fn group(ui: &mut egui::Ui, title: &str, contents: impl FnOnce(&mut egui::Ui)) {
         });
     });
     ui.separator();
+}
+
+fn pick(ui: &mut egui::Ui, chosen: &mut Option<Action>, items: &[(Icon, &str, Action, bool, bool)]) {
+    for (icon, label, action, selected, enabled) in items {
+        if icons::tool(ui, *icon, label, *selected, *enabled).clicked() {
+            *chosen = Some(action.clone());
+        }
+    }
 }
 
 fn counted(count: usize, noun: &str) -> String {
@@ -296,14 +330,15 @@ impl App {
             ui.painter().rect_filled(mark, 7.0, rgb(0x3c3f44));
             let slant = [(0.36, 0.34), (0.76, 0.34), (0.64, 0.66), (0.24, 0.66)].map(|(x, y)| mark.min + Vec2::new(x, y) * mark.size());
             ui.painter().add(egui::Shape::convex_polygon(slant.to_vec(), Color32::WHITE, Stroke::NONE));
-            if ui.add_enabled(self.editor.can_undo(), egui::Button::new("Undo").frame(false)).clicked() {
+            ui.add_space(4.0);
+            if icons::small(ui, Icon::Undo, "Undo", false, self.editor.can_undo()).clicked() {
                 self.editor.undo();
             }
-            if ui.add_enabled(self.editor.can_redo(), egui::Button::new("Redo").frame(false)).clicked() {
+            if icons::small(ui, Icon::Redo, "Redo", false, self.editor.can_redo()).clicked() {
                 self.editor.redo();
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.selectable_label(self.settings.dark, "Dark mode").clicked() {
+                if icons::small(ui, Icon::Dark, "Dark mode", self.settings.dark, true).clicked() {
                     self.settings.dark = !self.settings.dark;
                 }
                 let state = if self.dirty() { "Unsaved changes" } else if self.path.is_some() { "Saved" } else { "Not saved to a file" };
@@ -325,157 +360,156 @@ impl App {
             }
         });
         ui.separator();
-        ui.horizontal(|ui| {
-            ui.set_min_height(58.0);
-            match TABS[self.tab] {
-                "Home" => {
-                    group(ui, "File", |ui| self.file_buttons(ui, false));
-                    group(ui, "Font", |ui| self.font_buttons(ui));
-                    group(ui, "Script elements", |ui| {
-                        self.element_picker(ui);
-                        self.dual_button(ui);
-                    });
-                    group(ui, "Insert", |ui| {
-                        if ui.button("Scene").clicked() {
-                            self.editor.add_scene();
-                            self.pages.reveal = true;
-                            self.pages.focus = true;
-                        }
-                    });
-                    group(ui, "Views", |ui| self.panel_buttons(ui));
-                }
-                "File" => {
-                    group(ui, "Script", |ui| self.file_buttons(ui, true));
-                    group(ui, "Export", |ui| {
-                        for (label, extension) in [("Final Draft", "fdx"), ("Fountain", "fountain"), ("Plain text", "txt"), ("PDF", "pdf")] {
-                            if ui.button(label).clicked() {
-                                self.export(ui, label, extension);
-                            }
-                        }
-                    });
-                    group(ui, "Setup", |ui| {
-                        if ui.button("Title page").clicked() {
-                            self.modal = Modal::TitlePage;
-                        }
-                    });
-                }
-                "Edit" => {
-                    group(ui, "History", |ui| {
-                        if ui.add_enabled(self.editor.can_undo(), egui::Button::new("Undo")).clicked() {
-                            self.editor.undo();
-                        }
-                        if ui.add_enabled(self.editor.can_redo(), egui::Button::new("Redo")).clicked() {
-                            self.editor.redo();
-                        }
-                    });
-                    group(ui, "Clipboard", |ui| {
-                        let selected = self.editor.selection().is_some();
-                        if ui.add_enabled(selected, egui::Button::new("Cut")).clicked() {
-                            ui.ctx().copy_text(self.editor.selected_text());
-                            self.editor.erase(false);
-                        }
-                        if ui.add_enabled(selected, egui::Button::new("Copy")).clicked() {
-                            ui.ctx().copy_text(self.editor.selected_text());
-                        }
-                        if ui.button("Select all").clicked() {
-                            self.editor.select_all();
-                            self.pages.focus = true;
-                        }
-                    });
-                }
-                "View" => {
-                    group(ui, "Panels", |ui| self.panel_buttons(ui));
-                    group(ui, "Window", |ui| {
-                        if ui.selectable_label(self.settings.dark, "Dark mode").clicked() {
-                            self.settings.dark = !self.settings.dark;
-                        }
-                        if ui.button("Welcome").clicked() {
-                            self.modal = Modal::Welcome;
-                        }
-                    });
-                }
-                "Format" => {
-                    group(ui, "Elements", |ui| {
-                        for kind in KINDS {
-                            if ui.selectable_label(self.editor.block().kind == kind, kind).clicked() {
-                                self.editor.set_kind(kind);
-                                self.pages.focus = true;
-                            }
-                        }
-                    });
-                    group(ui, "Font", |ui| self.font_buttons(ui));
-                    group(ui, "Dialogue", |ui| self.dual_button(ui));
-                }
-                _ => {
-                    group(ui, "Slate", |ui| {
-                        if ui.button("Welcome").clicked() {
-                            self.modal = Modal::Welcome;
-                        }
-                        if ui.button("Shortcuts").clicked() {
-                            self.modal = Modal::Shortcuts;
-                        }
-                        if ui.button("About").clicked() {
-                            self.modal = Modal::About;
-                        }
-                    });
-                }
-            }
+        egui::ScrollArea::horizontal().id_salt("ribbon").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.set_min_height(76.0);
+                self.ribbon(ui);
+            });
         });
         ui.add_space(2.0);
     }
 
-    fn file_buttons(&mut self, ui: &mut egui::Ui, all: bool) {
-        if ui.button("New").clicked() {
-            self.start(ui, Pending::New);
-        }
-        if ui.button("Open").clicked() {
-            self.start(ui, Pending::Open(None));
-        }
-        if ui.button("Save").clicked() {
-            self.save(ui, false);
-        }
-        if all && ui.button("Save as").clicked() {
-            self.save(ui, true);
-        }
-    }
-
-    fn font_buttons(&mut self, ui: &mut egui::Ui) {
-        let style = self.editor.block().style;
-        for (label, on, emphasis) in [("B", style.bold, Emphasis::Bold), ("I", style.italic, Emphasis::Italic), ("U", style.underline, Emphasis::Underline)] {
-            if ui.selectable_label(on, RichText::new(label).strong()).clicked() {
-                self.editor.toggle_emphasis(emphasis);
-                self.pages.focus = true;
+    fn act(&mut self, ui: &egui::Ui, action: Action) {
+        self.pages.focus = !matches!(action, Action::Show(_) | Action::TitlePage | Action::Navigator | Action::Notes | Action::Dark);
+        match action {
+            Action::New => self.start(ui, Pending::New),
+            Action::Open => self.start(ui, Pending::Open(None)),
+            Action::Save => self.save(ui, false),
+            Action::SaveAs => self.save(ui, true),
+            Action::Export(label, extension) => self.export(ui, label, extension),
+            Action::TitlePage => self.modal = Modal::TitlePage,
+            Action::Undo => self.editor.undo(),
+            Action::Redo => self.editor.redo(),
+            Action::Cut => {
+                ui.ctx().copy_text(self.editor.selected_text());
+                self.editor.erase(false);
             }
-        }
-    }
-
-    fn element_picker(&mut self, ui: &mut egui::Ui) {
-        let current = self.editor.block().kind.clone();
-        egui::ComboBox::from_id_salt("element").selected_text(current.clone()).width(150.0).show_ui(ui, |ui| {
-            for kind in KINDS {
-                if ui.selectable_label(current == kind, kind).clicked() {
-                    self.editor.set_kind(kind);
-                    self.pages.focus = true;
+            Action::Copy => ui.ctx().copy_text(self.editor.selected_text()),
+            Action::Paste => ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaste),
+            Action::SelectAll => self.editor.select_all(),
+            Action::Emphasis(emphasis) => self.editor.toggle_emphasis(emphasis),
+            Action::Kind(kind) => self.editor.set_kind(kind),
+            Action::Dual => {
+                if !self.editor.toggle_dual() {
+                    self.say(ui, "Select the second cue in two adjacent speeches");
                 }
             }
-        });
-    }
-
-    fn dual_button(&mut self, ui: &mut egui::Ui) {
-        if ui.button("Dual dialogue").clicked() {
-            if !self.editor.toggle_dual() {
-                self.say(ui, "Select the second cue in two adjacent speeches");
+            Action::Scene => {
+                self.editor.add_scene();
+                self.pages.reveal = true;
             }
-            self.pages.focus = true;
+            Action::Navigator => self.settings.navigator = !self.settings.navigator,
+            Action::Notes => self.settings.notes = !self.settings.notes,
+            Action::Dark => self.settings.dark = !self.settings.dark,
+            Action::Show(modal) => self.modal = modal,
         }
     }
 
-    fn panel_buttons(&mut self, ui: &mut egui::Ui) {
-        if ui.selectable_label(self.settings.navigator, "Navigator").clicked() {
-            self.settings.navigator = !self.settings.navigator;
+    fn ribbon(&mut self, ui: &mut egui::Ui) {
+        let mut chosen = None;
+        let selection = self.editor.selection().is_some();
+        let style = self.editor.block().style;
+        let file = [
+            (Icon::New, "New", Action::New, false, true),
+            (Icon::Open, "Open", Action::Open, false, true),
+            (Icon::Save, "Save", Action::Save, false, true),
+        ];
+        let panels = [
+            (Icon::Navigator, "Navigator", Action::Navigator, self.settings.navigator, true),
+            (Icon::Notes, "Notes", Action::Notes, self.settings.notes, true),
+        ];
+        match TABS[self.tab] {
+            "Home" => {
+                group(ui, "File", |ui| pick(ui, &mut chosen, &file));
+                group(ui, "Clipboard", |ui| pick(ui, &mut chosen, &[
+                    (Icon::Cut, "Cut", Action::Cut, false, selection),
+                    (Icon::Copy, "Copy", Action::Copy, false, selection),
+                    (Icon::Paste, "Paste", Action::Paste, false, true),
+                ]));
+                group(ui, "Font", |ui| {
+                    for (label, on, emphasis) in [("B", style.bold, Emphasis::Bold), ("I", style.italic, Emphasis::Italic), ("U", style.underline, Emphasis::Underline)] {
+                        let text = match emphasis {
+                            Emphasis::Bold => RichText::new(label).strong(),
+                            Emphasis::Italic => RichText::new(label).italics(),
+                            Emphasis::Underline => RichText::new(label).underline(),
+                        };
+                        if ui.add_sized([30.0, 30.0], egui::Button::selectable(on, text.size(15.0))).clicked() {
+                            chosen = Some(Action::Emphasis(emphasis));
+                        }
+                    }
+                });
+                group(ui, "Script elements", |ui| {
+                    let current = self.editor.block().kind.clone();
+                    egui::ComboBox::from_id_salt("element").selected_text(current.clone()).width(150.0).show_ui(ui, |ui| {
+                        for kind in KINDS {
+                            if ui.selectable_label(current == kind, kind).clicked() {
+                                chosen = Some(Action::Kind(kind));
+                            }
+                        }
+                    });
+                    pick(ui, &mut chosen, &[(Icon::Dual, "Dual dialogue", Action::Dual, false, true)]);
+                });
+                group(ui, "Insert", |ui| pick(ui, &mut chosen, &[(Icon::Scene, "Scene", Action::Scene, false, true)]));
+                group(ui, "Views", |ui| pick(ui, &mut chosen, &panels));
+            }
+            "File" => {
+                group(ui, "Script", |ui| {
+                    pick(ui, &mut chosen, &file);
+                    pick(ui, &mut chosen, &[(Icon::SaveAs, "Save as", Action::SaveAs, false, true)]);
+                });
+                group(ui, "Export", |ui| pick(ui, &mut chosen, &[
+                    (Icon::Export, "Final Draft", Action::Export("Final Draft", "fdx"), false, true),
+                    (Icon::Export, "Fountain", Action::Export("Fountain", "fountain"), false, true),
+                    (Icon::Export, "Plain text", Action::Export("Plain text", "txt"), false, true),
+                    (Icon::Pdf, "PDF", Action::Export("PDF", "pdf"), false, true),
+                ]));
+                group(ui, "Setup", |ui| pick(ui, &mut chosen, &[(Icon::TitlePage, "Title page", Action::TitlePage, false, true)]));
+            }
+            "Edit" => {
+                group(ui, "History", |ui| pick(ui, &mut chosen, &[
+                    (Icon::Undo, "Undo", Action::Undo, false, self.editor.can_undo()),
+                    (Icon::Redo, "Redo", Action::Redo, false, self.editor.can_redo()),
+                ]));
+                group(ui, "Clipboard", |ui| pick(ui, &mut chosen, &[
+                    (Icon::Cut, "Cut", Action::Cut, false, selection),
+                    (Icon::Copy, "Copy", Action::Copy, false, selection),
+                    (Icon::Paste, "Paste", Action::Paste, false, true),
+                    (Icon::SelectAll, "Select all", Action::SelectAll, false, true),
+                ]));
+            }
+            "View" => {
+                group(ui, "Panels", |ui| pick(ui, &mut chosen, &panels));
+                group(ui, "Window", |ui| pick(ui, &mut chosen, &[
+                    (Icon::Dark, "Dark mode", Action::Dark, self.settings.dark, true),
+                    (Icon::Welcome, "Welcome", Action::Show(Modal::Welcome), false, true),
+                ]));
+            }
+            "Format" => {
+                group(ui, "Elements", |ui| {
+                    let current = self.editor.block().kind.clone();
+                    egui::Grid::new("kinds").num_columns(3).spacing([4.0, 2.0]).show(ui, |ui| {
+                        for (index, kind) in KINDS.iter().enumerate() {
+                            if ui.selectable_label(current == *kind, *kind).clicked() {
+                                chosen = Some(Action::Kind(kind));
+                            }
+                            if index % 3 == 2 {
+                                ui.end_row();
+                            }
+                        }
+                    });
+                });
+                group(ui, "Dialogue", |ui| pick(ui, &mut chosen, &[(Icon::Dual, "Dual dialogue", Action::Dual, false, true)]));
+            }
+            _ => {
+                group(ui, "Slate", |ui| pick(ui, &mut chosen, &[
+                    (Icon::Welcome, "Welcome", Action::Show(Modal::Welcome), false, true),
+                    (Icon::Shortcuts, "Shortcuts", Action::Show(Modal::Shortcuts), false, true),
+                    (Icon::About, "About", Action::Show(Modal::About), false, true),
+                ]));
+            }
         }
-        if ui.selectable_label(self.settings.notes, "Notes").clicked() {
-            self.settings.notes = !self.settings.notes;
+        if let Some(action) = chosen {
+            self.act(ui, action);
         }
     }
 
@@ -736,7 +770,11 @@ impl eframe::App for App {
 fn main() -> eframe::Result {
     let argument = std::env::args_os().nth(1).map(PathBuf::from);
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1440.0, 900.0]).with_min_inner_size([800.0, 600.0]).with_app_id("slate"),
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1440.0, 900.0])
+            .with_min_inner_size([800.0, 600.0])
+            .with_app_id("slate")
+            .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../../../build/icon.png")).expect("the bundled icon is a valid PNG")),
         ..Default::default()
     };
     eframe::run_native("Slate", options, Box::new(move |context| Ok(Box::new(App::new(context, argument)))))

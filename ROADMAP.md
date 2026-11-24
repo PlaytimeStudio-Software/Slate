@@ -21,7 +21,6 @@ The earlier Electron app has been removed. It defined the behavior this roadmap 
 
 - The Windows and macOS builds have not been run on those systems.
 - Final Draft paragraphs with mixed styling keep their text but lose the inline styling.
-- The ribbon uses text buttons; the program file and window have no icon.
 - File dialogs and printing are untested outside development.
 
 ## Phases
@@ -29,9 +28,8 @@ The earlier Electron app has been removed. It defined the behavior this roadmap 
 Each phase ends with its features covered by tests in the crate that owns them and a run of the app.
 
 ### Phase 1: Windows check and polish (small)
-- Run the Windows setup and program on a real machine; fix what the first run shows.
-- Icon on the program file, window and shortcuts; line icons in the ribbon.
-- Check on each system that the file dialogs work and that New and Open prompt before discarding unsaved work.
+- Done: icon on the program file (with version details), window and shortcuts; line icons in the ribbon and top row; clipboard buttons on the Home and Edit tabs.
+- Still to do on a real machine: run the Windows setup and program and fix what the first run shows; check on each system that the file dialogs work and that New and Open prompt before discarding unsaved work.
 
 ### Phase 2: Typing aids (small)
 - Suggestions while typing, built from the script: character names (the other speaker in an exchange first), extensions (V.O., O.S.), scene intros, locations, times of day, transitions. Tab or Enter accepts.

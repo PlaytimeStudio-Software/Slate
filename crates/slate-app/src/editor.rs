@@ -13,7 +13,7 @@ enum Run {
     Erasing(usize),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Emphasis {
     Bold,
     Italic,
