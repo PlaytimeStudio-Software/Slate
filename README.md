@@ -4,7 +4,21 @@ Slate is Playtime Studio's desktop screenwriting application. It is a native Rus
 
 ## Install
 
-Installers are built by the **Build installers** workflow. In the repository's **Actions** tab, open that workflow, select **Run workflow**, and download the artifact for your system when it finishes. Pushing a tag that starts with `v` runs the same build.
+The Windows setup is built on a Linux machine with `build/windows-setup.sh`. It needs Rust with the `x86_64-pc-windows-gnu` target, mingw-w64 and NSIS:
+
+```sh
+rustup target add x86_64-pc-windows-gnu
+```
+
+```sh
+sudo apt-get install gcc-mingw-w64-x86-64 nsis
+```
+
+```sh
+build/windows-setup.sh
+```
+
+The result is `release/Slate Setup <version>.exe`. The **Build installers** workflow in the repository's **Actions** tab does the same on GitHub's machines for Windows, macOS and Linux, if Actions is available on the account.
 
 - **Windows:** `Slate Setup <version>.exe`, a setup program that shows a welcome page and the license agreement, which must be accepted to install, then asks whether to install for everyone who uses the computer or only for the current user. Installing for everyone asks for administrator approval.
 - **macOS and Linux:** the `slate` program file. Packaged installers for these systems are on the roadmap.
