@@ -3,7 +3,7 @@ Unicode true
 
 !define PRODUCT "Slate"
 !ifndef VERSION
-  !define VERSION "2.0.0"
+  !define VERSION "1.0.0"
 !endif
 !ifndef EXE
   !define EXE "..\target\release\slate.exe"
