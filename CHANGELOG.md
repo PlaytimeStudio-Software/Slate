@@ -1,0 +1,66 @@
+# Changelog
+
+All notable changes to Slate are recorded here.
+
+## 1.0.0 — 2026-11-24
+
+First release of Slate as a native desktop application, written in Rust, for Windows, macOS and Linux.
+
+### Install and launch
+
+- Windows setup with a welcome page, the license agreement (which must be accepted), and a choice between installing for everyone on the computer or only for the current user. Installing for everyone asks for administrator approval.
+- The setup detects an existing copy and reinstalls or upgrades it, adds Start menu and desktop shortcuts, and registers `.slate` files. Slate is offered under "Open with" for `.fdx` and `.fountain` files.
+- Splash screen for at least three seconds at launch, with loading progress and the version.
+- Slate logo on the program, window, taskbar and installer.
+
+### Writing
+
+- Industry-standard pages as you type: US Letter or A4, Courier Prime, page breaks, page numbers, (MORE) and (CONT'D).
+- Screenplay, multicam and stage-play layouts.
+- Tab and Enter move between elements the way screenwriters expect; Enter on an empty line opens an element picker; Ctrl/Cmd+1 to 9 choose an element.
+- Suggestions while typing for character names, extensions such as V.O. and O.S., scene intros, locations, times of day and transitions.
+- Automatic (CONT'D) when a character speaks again in the same scene.
+- Dual dialogue side by side.
+- Bold, italic, underline, strikethrough and highlight on any part of a paragraph.
+- Find and replace, spelling with an English dictionary, and a per-script word list.
+- Character manager to rename a character everywhere and color their cues.
+- Paragraph notes, project notes, alternate dialogue, custom elements and symbols.
+- Curly quotes, dashes and automatic brackets for parentheticals, each optional.
+- Word-by-word movement and selection, double- and triple-click selection, undo and redo.
+
+### Planning
+
+- Beat board with acts, colored beats, links to scenes and connections between beats.
+- Scene cards that move scenes in the script when dragged.
+- Outline with scene summaries, a story structure timeline, and a split view beside the page.
+- Statistics: pages, scenes, words, dialogue per character, interior and exterior, day and night, scene lengths.
+
+### Production
+
+- Revision sets in the standard color sequence, with revision marks on changed paragraphs.
+- Scene numbers in both margins, locked scene numbers with lettered inserts, and omitted scenes.
+- Locked pages with A and B pages for new material.
+- Breakdown tags, and scene, location, character, notes and breakdown reports with CSV export.
+- Script compare against another file.
+
+### Files
+
+- Slate's own `.slate` files, saved with native open and save dialogs, recent scripts, and the last draft reopened at launch.
+- Open Final Draft (`.fdx`), Fountain, plain text and text PDFs.
+- Export Final Draft, Fountain, plain text, rich text (RTF) and PDF, with page range, watermark, header, footer and colored revision pages.
+- Print through the system's PDF viewer.
+- A copy of the script kept every five minutes, restorable from File > Versions.
+- Templates for screenplay, TV one-hour, TV half-hour, multicam sitcom and stage play.
+
+### Interface
+
+- Ribbon with Home, File, Edit, Insert, View, Format, Tools, Production and Help tabs.
+- Navigator with scene lengths, notes panel, status bar with page, scene, counts and zoom.
+- Light and dark themes, focus mode, typewriter scrolling, read aloud and a sprint timer.
+
+### Known limits
+
+- Not yet tested on a real Windows machine, or with Chinese or Japanese input methods.
+- The installers are not code-signed, so Windows SmartScreen warns on first launch.
+- Final Draft files do not yet carry tags, locked pages or paragraph notes.
+- Live collaboration is not available.
