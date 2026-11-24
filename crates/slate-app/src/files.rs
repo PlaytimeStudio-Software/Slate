@@ -45,11 +45,12 @@ pub struct Settings {
     pub parentheses: bool,
     pub smart_quotes: bool,
     pub smart_dashes: bool,
+    pub spelling: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { dark: false, navigator: true, notes: true, welcome: true, zoom: 1.0, recent: Vec::new(), parentheses: true, smart_quotes: false, smart_dashes: false }
+        Self { dark: false, navigator: true, notes: true, welcome: true, zoom: 1.0, recent: Vec::new(), parentheses: true, smart_quotes: false, smart_dashes: false, spelling: true }
     }
 }
 

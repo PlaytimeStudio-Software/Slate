@@ -2,10 +2,14 @@ use crate::fountain::export_case;
 use crate::model::*;
 use roxmltree::{Document, Node};
 
-fn style_of(value: Option<&str>) -> Style {
-    let words: Vec<String> = value.unwrap_or("").to_lowercase().split(['+', ',', ' ']).map(str::to_string).collect();
+const HIGHLIGHT: &str = "#FFFFFFFF0000";
+
+fn style_of(run: Node) -> Style {
+    let words: Vec<String> = run.attribute("Style").unwrap_or("").to_lowercase().split(['+', ',', ' ']).map(str::to_string).collect();
     let has = |word: &str| words.iter().any(|candidate| candidate == word);
-    Style { bold: has("bold"), italic: has("italic"), underline: has("underline") }
+    let background = run.attribute("Background").map(str::to_uppercase);
+    let highlight = background.is_some_and(|color| color != "#FFFFFFFFFFFF" && color != "#FFFFFF");
+    Style { bold: has("bold"), italic: has("italic"), underline: has("underline"), strike: has("strikeout"), highlight }
 }
 
 fn elements<'a, 'input>(node: Node<'a, 'input>, name: &'a str) -> impl Iterator<Item = Node<'a, 'input>> {
@@ -24,16 +28,16 @@ fn valid_kind(kind: &str) -> bool {
 
 fn paragraph(node: Node, dual: bool) -> Block {
     let kind = node.attribute("Type").unwrap_or(ACTION);
-    let runs: Vec<(String, Style)> = elements(node, "Text").map(|run| (text_of(run), style_of(run.attribute("Style")))).collect();
-    let every = |pick: fn(&Style) -> bool| !runs.is_empty() && runs.iter().all(|(_, style)| pick(style));
+    let mut block = Block::new(if valid_kind(kind) { kind } else { ACTION }, "");
+    for run in elements(node, "Text") {
+        let text = text_of(run);
+        block.insert(block.len(), &text, style_of(run));
+    }
     Block {
-        kind: if valid_kind(kind) { kind.to_string() } else { ACTION.to_string() },
-        text: runs.iter().map(|(text, _)| text.as_str()).collect(),
-        style: Style { bold: every(|style| style.bold), italic: every(|style| style.italic), underline: every(|style| style.underline) },
         dual,
         centered: node.attribute("Alignment") == Some("Center"),
-        page_break: false,
         scene_number: node.attribute("Number").map(str::to_string),
+        ..block
     }
 }
 
@@ -93,6 +97,7 @@ pub fn parse(source: &str, name: &str) -> Result<Script, String> {
             }
         }
     }
+    script.normalize();
     Ok(script)
 }
 
@@ -114,14 +119,24 @@ fn escape(value: &str) -> String {
 }
 
 fn style_name(style: &Style) -> String {
-    [(style.bold, "Bold"), (style.italic, "Italic"), (style.underline, "Underline")].iter().filter(|(on, _)| *on).map(|(_, name)| *name).collect::<Vec<_>>().join("+")
+    [(style.bold, "Bold"), (style.italic, "Italic"), (style.underline, "Underline"), (style.strike, "Strikeout")].iter().filter(|(on, _)| *on).map(|(_, name)| *name).collect::<Vec<_>>().join("+")
 }
 
-fn paragraph_xml(kind: &str, text: &str, style: &Style, attribute: Option<(&str, &str)>) -> String {
+fn paragraph_xml(block: &Block, attribute: Option<(&str, &str)>) -> String {
     let attribute = attribute.map(|(name, value)| format!(" {name}=\"{}\"", escape(value))).unwrap_or_default();
-    let styled = style_name(style);
-    let styled = if styled.is_empty() { String::new() } else { format!(" Style=\"{styled}\"") };
-    format!("<Paragraph Type=\"{}\"{attribute}><Text{styled}>{}</Text></Paragraph>", escape(kind), escape(text))
+    let characters: Vec<char> = block.text.chars().collect();
+    let mut runs = String::new();
+    let mut start = 0;
+    while start < characters.len() || (start == 0 && runs.is_empty()) {
+        let style = block.style_at(start);
+        let end = (start..characters.len()).find(|at| block.style_at(*at) != style).unwrap_or(characters.len());
+        let named = style_name(&style);
+        let named = if named.is_empty() { String::new() } else { format!(" Style=\"{named}\"") };
+        let background = if style.highlight { format!(" Background=\"{HIGHLIGHT}\"") } else { String::new() };
+        runs.push_str(&format!("<Text{named}{background}>{}</Text>", escape(&characters[start..end].iter().collect::<String>())));
+        start = end.max(start + 1);
+    }
+    format!("<Paragraph Type=\"{}\"{attribute}>{runs}</Paragraph>", escape(&block.kind))
 }
 
 pub fn format(script: &Script) -> String {
@@ -150,7 +165,7 @@ pub fn format(script: &Script) -> String {
         }
         let number = block.scene_number.as_deref().filter(|_| block.kind == SCENE_HEADING);
         let attribute = number.map(|number| ("Number", number)).or(block.centered.then_some(("Alignment", "Center")));
-        output.push(paragraph_xml(&block.kind, &export_case(block), &block.style, attribute));
+        output.push(paragraph_xml(&export_case(script, block), attribute));
     }
     if dual_open {
         output.push("</DualDialogue></Paragraph>".to_string());
@@ -160,7 +175,7 @@ pub fn format(script: &Script) -> String {
         let credit = if page.credit.is_empty() && !page.author.is_empty() { "Written by" } else { &page.credit };
         let draft = if page.draft_date.is_empty() { String::new() } else { format!("Draft date: {}", page.draft_date) };
         let rows = [(script.title.as_str(), "Center"), (credit, "Center"), (&page.author, "Center"), (&page.source, "Center"), (&page.contact, "Left"), (&draft, "Left")];
-        let lines: String = rows.iter().filter(|(text, _)| !text.trim().is_empty()).map(|(text, alignment)| paragraph_xml(GENERAL, text, &Style::default(), Some(("Alignment", alignment)))).collect();
+        let lines: String = rows.iter().filter(|(text, _)| !text.trim().is_empty()).map(|(text, alignment)| paragraph_xml(&Block::new(GENERAL, text), Some(("Alignment", alignment)))).collect();
         title_page = format!("<TitlePage><Content>{lines}</Content></TitlePage>");
     }
     format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\n<FinalDraft DocumentType=\"Script\" Template=\"No\" Version=\"1\">{title_page}<Content>{}</Content></FinalDraft>", output.join("\n"))

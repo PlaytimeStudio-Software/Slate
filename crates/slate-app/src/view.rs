@@ -1,5 +1,8 @@
 use crate::editor::{Editor, Pos};
+use crate::icons::{self, Icon};
+use crate::spelling::{self, Speller};
 use crate::suggest::candidates;
+use slate_core::layout::speaker;
 use slate_core::model::KINDS;
 use eframe::egui::{self, Align2, Color32, FontFamily, FontId, Key, Pos2, Rect, Sense, Stroke, Vec2};
 use slate_core::model::Style;
@@ -9,6 +12,7 @@ const PAGE_INCHES: Vec2 = Vec2::new(8.5, 11.0);
 const LEFT_MARGIN: f32 = 1.5;
 const TOP_MARGIN: f32 = 1.0;
 const GAP: f32 = 22.0;
+const PAGE_STEP: usize = 40;
 
 pub struct Line {
     pub page: usize,
@@ -17,7 +21,7 @@ pub struct Line {
     pub block: Option<usize>,
     pub start: usize,
     pub text: String,
-    pub style: Style,
+    pub styles: Vec<Style>,
     pub number: Option<String>,
 }
 
@@ -46,7 +50,7 @@ impl Layout {
                         block: entry.index,
                         start: entry.starts[offset],
                         text: text.clone(),
-                        style: entry.style,
+                        styles: entry.styles[offset].clone(),
                         number: entry.number.clone().filter(|_| offset == 0),
                     });
                 }
@@ -106,6 +110,8 @@ impl Layout {
 }
 
 pub struct Palette {
+    pub highlight: Color32,
+    pub note: Color32,
     pub field: Color32,
     pub paper: Color32,
     pub ink: Color32,
@@ -122,6 +128,10 @@ pub struct PageView {
     goal: Option<usize>,
     id: Option<egui::Id>,
     popup: Option<Popup>,
+    preedit: String,
+    speller: Speller,
+    context: Option<(Pos, Pos, String)>,
+    pub spelling: bool,
 }
 
 enum Choice {
@@ -244,6 +254,14 @@ impl PageView {
                     editor.insert(&text);
                     self.suggest(editor);
                 }
+                egui::Event::Ime(egui::ImeEvent::Preedit { text, .. }) => {
+                    self.preedit = text;
+                    continue;
+                }
+                egui::Event::Ime(egui::ImeEvent::Commit(text)) => {
+                    self.preedit.clear();
+                    editor.insert(&text);
+                }
                 egui::Event::Paste(text) => editor.insert(&text),
                 egui::Event::Copy => ui.ctx().copy_text(editor.selected_text()),
                 egui::Event::Cut => {
@@ -269,8 +287,23 @@ impl PageView {
                             editor.erase(key == Key::Delete);
                             self.suggest(editor);
                         }
+                        Key::ArrowLeft | Key::ArrowRight if modifiers.alt || modifiers.ctrl => editor.move_word(key == Key::ArrowRight, modifiers.shift),
                         Key::ArrowLeft => editor.move_horizontal(false, modifiers.shift),
                         Key::ArrowRight => editor.move_horizontal(true, modifiers.shift),
+                        Key::ArrowUp | Key::ArrowDown if modifiers.mac_cmd => editor.document_edge(key == Key::ArrowDown, modifiers.shift),
+                        Key::Home | Key::End if modifiers.command => editor.document_edge(key == Key::End, modifiers.shift),
+                        Key::PageUp | Key::PageDown => {
+                            self.layout.refresh(editor);
+                            let column = self.goal.or_else(|| self.layout.cell(editor.caret).map(|cell| cell.2)).unwrap_or(0);
+                            let mut target = editor.caret;
+                            for _ in 0..PAGE_STEP {
+                                match self.layout.vertical(target, column, key == Key::PageDown) {
+                                    Some(next) => target = next,
+                                    None => break,
+                                }
+                            }
+                            editor.set_caret(target, modifiers.shift);
+                        }
                         Key::ArrowUp | Key::ArrowDown => {
                             self.layout.refresh(editor);
                             let column = self.goal.or_else(|| self.layout.cell(editor.caret).map(|cell| cell.2)).unwrap_or(0);
@@ -327,11 +360,71 @@ impl PageView {
                 let page = (((pointer.y - area.top() - GAP / 2.0) / (page_size.y + GAP)).floor().max(0.0) as usize).min(count - 1);
                 let local = pointer - origin(page);
                 if let Some(target) = self.layout.hit(page, local.y / cell.y, local.x / cell.x) {
-                    let extend = response.dragged() && !response.drag_started() || ui.input(|input| input.modifiers.shift);
-                    editor.set_caret(target, extend);
+                    let secondary = ui.input(|input| input.pointer.secondary_down());
+                    let inside = editor.selection().is_some_and(|(from, to)| from <= target && target <= to);
+                    if !(secondary && inside) {
+                        let extend = response.dragged() && !response.drag_started() || ui.input(|input| input.modifiers.shift);
+                        editor.set_caret(target, extend);
+                    }
+                    if secondary {
+                        let text = &editor.script.blocks[target.block].text;
+                        self.context = spelling::words(text).into_iter().find(|(from, to)| *from <= target.offset && target.offset <= *to).map(|(from, to)| {
+                            let word: String = text.chars().skip(from).take(to - from).collect();
+                            (Pos { block: target.block, offset: from }, Pos { block: target.block, offset: to }, word)
+                        });
+                    }
                     self.goal = None;
                 }
             }
+            if let Some(pointer) = response.interact_pointer_pos().filter(|_| response.double_clicked() || response.triple_clicked()) {
+                let page = (((pointer.y - area.top() - GAP / 2.0) / (page_size.y + GAP)).floor().max(0.0) as usize).min(count - 1);
+                let local = pointer - origin(page);
+                if let Some(target) = self.layout.hit(page, local.y / cell.y, local.x / cell.x) {
+                    if response.triple_clicked() {
+                        editor.select_paragraph(target.block);
+                    } else {
+                        editor.select_word(target);
+                    }
+                }
+            }
+            let context = self.context.clone();
+            let spelling_on = self.spelling;
+            let wrong = context.as_ref().filter(|_| spelling_on).is_some_and(|(_, _, word)| self.speller.wrong(word, &editor.script.dictionary));
+            response.context_menu(|ui| {
+                if let (true, Some((from, to, word))) = (wrong, &context) {
+                    let found = Speller::suggestions(word);
+                    for suggestion in &found {
+                        if ui.button(suggestion).clicked() {
+                            editor.select(*from, *to);
+                            editor.insert(suggestion);
+                            ui.close();
+                        }
+                    }
+                    if found.is_empty() {
+                        ui.weak("No suggestions");
+                    }
+                    if ui.button(format!("Add \"{word}\" to this script's dictionary")).clicked() {
+                        let word = word.clone();
+                        editor.edit_script(|script| script.dictionary.push(word));
+                        ui.close();
+                    }
+                    ui.separator();
+                }
+                let selected = editor.selection().is_some();
+                if ui.add_enabled(selected, egui::Button::new("Cut")).clicked() {
+                    ui.ctx().copy_text(editor.selected_text());
+                    editor.erase(false);
+                    ui.close();
+                }
+                if ui.add_enabled(selected, egui::Button::new("Copy")).clicked() {
+                    ui.ctx().copy_text(editor.selected_text());
+                    ui.close();
+                }
+                if ui.button("Paste").clicked() {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                    ui.close();
+                }
+            });
             if !response.has_focus() {
                 self.popup = None;
             }
@@ -356,12 +449,18 @@ impl PageView {
                     painter.text(rect.min + Vec2::new(7.5, 0.5) * inch, Align2::RIGHT_TOP, label, FontId::new(font_size, family(&Style::default())), palette.ink);
                 }
             }
+            let spell = self.spelling && Speller::ready();
             for line in &self.layout.lines {
                 let at = origin(line.page) + Vec2::new(line.column as f32 * cell.x, line.row as f32 * cell.y);
-                let width = line.text.chars().count();
+                let characters: Vec<char> = line.text.chars().collect();
+                let width = characters.len();
                 let rect = Rect::from_min_size(at, Vec2::new(width as f32 * cell.x, cell.y));
                 if !ui.is_rect_visible(rect.expand(cell.y)) {
                     continue;
+                }
+                let block = line.block.map(|index| &editor.script.blocks[index]);
+                if let Some(color) = block.filter(|block| block.kind == slate_core::model::CHARACTER).and_then(|block| editor.script.character_colors.get(&speaker(&block.text))) {
+                    painter.rect_filled(rect.expand2(Vec2::new(cell.x * 0.5, 0.0)), 3.0, Color32::from_rgba_unmultiplied(color[0], color[1], color[2], 70));
                 }
                 if let (Some((from, to)), Some(block)) = (selection, line.block) {
                     let first = if block > from.block { 0 } else { from.offset };
@@ -373,19 +472,60 @@ impl PageView {
                         painter.rect_filled(highlight, 0.0, palette.selection);
                     }
                 }
-                let galley = painter.layout_no_wrap(line.text.clone(), FontId::new(font_size, family(&line.style)), palette.ink);
-                let baseline = at + Vec2::new(0.0, (cell.y - galley.size().y) / 2.0);
-                painter.galley(baseline, galley, palette.ink);
-                if line.style.underline && width > 0 {
-                    painter.hline(rect.x_range(), rect.bottom() - 1.0, Stroke::new(1.0, palette.ink));
+                let mut start = 0;
+                while start < width {
+                    let style = line.styles.get(start).copied().unwrap_or_default();
+                    let end = (start..width).find(|index| line.styles.get(*index).copied().unwrap_or_default() != style).unwrap_or(width);
+                    let span = Rect::from_min_max(at + Vec2::new(start as f32 * cell.x, 0.0), at + Vec2::new(end as f32 * cell.x, cell.y));
+                    if style.highlight {
+                        painter.rect_filled(span, 0.0, palette.highlight);
+                    }
+                    let text: String = characters[start..end].iter().collect();
+                    let galley = painter.layout_no_wrap(text, FontId::new(font_size, family(&style)), palette.ink);
+                    painter.galley(span.min + Vec2::new(0.0, (cell.y - galley.size().y) / 2.0), galley, palette.ink);
+                    if style.underline {
+                        painter.hline(span.x_range(), span.bottom() - 1.0, Stroke::new(1.0, palette.ink));
+                    }
+                    if style.strike {
+                        painter.hline(span.x_range(), span.center().y, Stroke::new(1.0, palette.ink));
+                    }
+                    start = end;
+                }
+                if let (true, Some(block)) = (spell, block) {
+                    let offset = line.start;
+                    for (from, to) in spelling::words(&line.text) {
+                        let word: String = block.text.chars().skip(offset + from).take(to - from).collect();
+                        if word.chars().count() == to - from && self.speller.wrong(&word, &editor.script.dictionary) {
+                            let (left, right) = (at.x + from as f32 * cell.x, at.x + to as f32 * cell.x);
+                            let y = rect.bottom() - 0.5;
+                            let points: Vec<Pos2> = (0..=((right - left) / 2.0) as usize).map(|step| Pos2::new(left + step as f32 * 2.0, y + if step % 2 == 0 { 0.0 } else { 1.6 })).collect();
+                            painter.add(egui::Shape::line(points, Stroke::new(1.0, Color32::from_rgb(0xd0, 0x3a, 0x3a))));
+                        }
+                    }
+                }
+                if block.is_some_and(|block| !block.note.is_empty()) && line.start == 0 {
+                    let page_right = origin(line.page).x + (PAGE_INCHES.x - LEFT_MARGIN) * inch;
+                    let mark = Rect::from_center_size(Pos2::new(page_right - 0.45 * inch, rect.center().y), Vec2::splat(cell.y));
+                    icons::paint(painter, mark, Icon::Note, palette.note);
                 }
                 if let Some(number) = &line.number {
-                    painter.text(origin(line.page) + Vec2::new(-0.3 * inch, line.row as f32 * cell.y), Align2::RIGHT_TOP, number, FontId::new(font_size, family(&line.style)), palette.ink);
+                    painter.text(origin(line.page) + Vec2::new(-0.3 * inch, line.row as f32 * cell.y), Align2::RIGHT_TOP, number, FontId::new(font_size, family(&Style::default())), palette.ink);
                 }
             }
             if let Some((page, row, column)) = self.layout.cell(editor.caret) {
                 let top = origin(page) + Vec2::new(column as f32 * cell.x, row as f32 * cell.y);
-                let caret = Rect::from_min_size(top, Vec2::new(1.5, cell.y));
+                let mut caret = Rect::from_min_size(top, Vec2::new(1.5, cell.y));
+                if !self.preedit.is_empty() && response.has_focus() {
+                    let galley = painter.layout_no_wrap(self.preedit.clone(), FontId::new(font_size, family(&Style::default())), palette.ink);
+                    let size = galley.size();
+                    painter.rect_filled(Rect::from_min_size(top, Vec2::new(size.x, cell.y)), 0.0, palette.paper);
+                    painter.galley(top, galley, palette.ink);
+                    painter.hline(top.x..=top.x + size.x, top.y + cell.y - 1.0, Stroke::new(1.0, palette.ink));
+                    caret = caret.translate(Vec2::new(size.x, 0.0));
+                }
+                if response.has_focus() {
+                    ui.ctx().output_mut(|output| output.ime = Some(egui::output::IMEOutput { purpose: egui::IMEPurpose::Normal, rect: area, cursor_rect: caret, should_interrupt_composition: false }));
+                }
                 let blink = ui.input(|input| input.time) % 1.0 < 0.6;
                 if response.has_focus() && (blink || self.reveal) {
                     painter.rect_filled(caret, 0.0, palette.ink);

@@ -82,9 +82,14 @@ pub fn dual_role(script: &Script, index: usize) -> Option<DualRole> {
 
 pub fn block_settings(script: &Script, index: usize) -> Settings {
     let block = &script.blocks[index];
-    let mut result = match dual_role(script, index) {
-        Some(role) => dual_settings(&block.kind, role == DualRole::Right),
-        None => screenplay_settings(&block.kind, block.centered),
+    let custom = script.custom(&block.kind).filter(|_| !block.centered);
+    let mut result = match (dual_role(script, index), custom) {
+        (Some(role), _) => dual_settings(&block.kind, role == DualRole::Right),
+        (None, Some(element)) => {
+            let indent = element.indent.min(PAGE_COLUMNS - 10);
+            settings(indent, element.width.clamp(10, PAGE_COLUMNS - indent), 1, if element.right { Align::Right } else { Align::Left })
+        }
+        (None, None) => screenplay_settings(&block.kind, block.centered),
     };
     let next_is_parenthetical = script.blocks.get(index + 1).is_some_and(|next| next.kind == PARENTHETICAL);
     if block.kind == DIALOGUE && next_is_parenthetical {

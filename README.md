@@ -39,6 +39,6 @@ Scripts are saved as `.slate` files. Slate also opens `.fdx`, `.fountain`, and `
 - `crates/slate-app`: the desktop application.
 - `build/`: the Windows setup script (`installer.nsi`), the license agreement (`license.txt`), and setup artwork.
 
-The bundled Courier Prime font carries its license in `crates/slate-app/assets/CourierPrime-LICENSE.txt`.
+The bundled Courier Prime font carries its license in `crates/slate-app/assets/CourierPrime-LICENSE.txt`. The bundled English spelling dictionary (SCOWL, via Hunspell) carries its license in `crates/slate-app/assets/en_US-LICENSE.txt`.
 
 `ROADMAP.md` lists what is planned.

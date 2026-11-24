@@ -3,6 +3,7 @@
 mod editor;
 mod files;
 mod icons;
+mod spelling;
 mod suggest;
 mod view;
 
@@ -17,15 +18,16 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use view::{PageView, Palette};
 
-const TABS: [&str; 6] = ["Home", "File", "Edit", "View", "Format", "Help"];
-const SHORTCUTS: [(&str, &str); 15] = [
+const TABS: [&str; 8] = ["Home", "File", "Edit", "Insert", "View", "Format", "Tools", "Help"];
+const SYMBOLS: [&str; 30] = ["©", "®", "™", "•", "—", "–", "…", "§", "¶", "†", "‡", "°", "±", "×", "÷", "½", "¼", "¾", "€", "£", "¥", "¢", "“", "”", "‘", "’", "«", "»", "♪", "♥"];
+const SHORTCUTS: [(&str, &str); 20] = [
     ("Tab", "Move to the element that usually comes next, or accept a suggestion"),
     ("Shift + Tab", "Step back through the elements"),
     ("Enter", "Start the next paragraph; on an empty line, choose an element"),
     ("Up, Down, Esc", "Move through or close suggestions"),
     ("Shift + Enter", "Break the line inside a paragraph"),
     ("Ctrl or Cmd + 1 to 9", "Scene Heading, Action, Character, Parenthetical, Dialogue, Transition, Shot, General, Outline Action"),
-    ("Ctrl or Cmd + B, I, U", "Bold, italic, underline"),
+    ("Ctrl or Cmd + B, I, U", "Bold, italic, underline (the selection, or what you type next)"),
     ("Ctrl or Cmd + Z", "Undo"),
     ("Ctrl or Cmd + Shift + Z", "Redo"),
     ("Ctrl or Cmd + N", "New screenplay"),
@@ -33,6 +35,11 @@ const SHORTCUTS: [(&str, &str); 15] = [
     ("Ctrl or Cmd + S", "Save"),
     ("Ctrl or Cmd + Shift + S", "Save as"),
     ("Ctrl or Cmd + A", "Select all"),
+    ("Ctrl or Cmd + F", "Find and replace"),
+    ("Ctrl + Left or Right (Option on a Mac)", "Move by word"),
+    ("Ctrl or Cmd + Home or End", "Go to the start or end of the script"),
+    ("Page Up, Page Down", "Move a page at a time"),
+    ("Double-click, triple-click", "Select a word, select a paragraph"),
     ("Ctrl or Cmd + C, X, V", "Copy, cut, paste"),
 ];
 
@@ -51,12 +58,14 @@ enum Action {
     Paste,
     SelectAll,
     Emphasis(Emphasis),
-    Kind(&'static str),
+    Kind(String),
     Dual,
     Scene,
     Navigator,
     Notes,
     Dark,
+    Spelling,
+    Find,
     Show(Modal),
 }
 
@@ -74,6 +83,10 @@ enum Modal {
     About,
     TitlePage,
     Typing,
+    Characters,
+    CustomElements,
+    Alternates,
+    Symbols,
     Discard(Pending),
 }
 
@@ -89,6 +102,11 @@ struct App {
     filter: String,
     message: Option<(String, f64)>,
     dark_applied: Option<bool>,
+    search: editor::Search,
+    finding: bool,
+    find_focus: bool,
+    renames: std::collections::HashMap<String, String>,
+    alternate: String,
 }
 
 fn rgb(hex: u32) -> Color32 {
@@ -139,9 +157,9 @@ fn visuals(dark: bool) -> egui::Visuals {
 
 fn palette(dark: bool) -> Palette {
     if dark {
-        Palette { field: rgb(0x161719), paper: rgb(0x2b2e32), ink: rgb(0xecedee), selection: rgb(0x4d5560), shadow: Color32::from_black_alpha(90) }
+        Palette { highlight: Color32::from_rgb(0x7a, 0x68, 0x1c), note: rgb(0xd9b84a), field: rgb(0x161719), paper: rgb(0x2b2e32), ink: rgb(0xecedee), selection: rgb(0x4d5560), shadow: Color32::from_black_alpha(90) }
     } else {
-        Palette { field: rgb(0xc9cbce), paper: Color32::WHITE, ink: rgb(0x222222), selection: rgb(0xc5d3e8), shadow: Color32::from_black_alpha(40) }
+        Palette { highlight: Color32::from_rgb(0xff, 0xec, 0x80), note: rgb(0xb8932a), field: rgb(0xc9cbce), paper: Color32::WHITE, ink: rgb(0x222222), selection: rgb(0xc5d3e8), shadow: Color32::from_black_alpha(40) }
     }
 }
 
@@ -166,6 +184,10 @@ fn pick(ui: &mut egui::Ui, chosen: &mut Option<Action>, items: &[(Icon, &str, Ac
             *chosen = Some(action.clone());
         }
     }
+}
+
+fn plural(count: usize, one: &str, many: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { many })
 }
 
 fn counted(count: usize, noun: &str) -> String {
@@ -206,7 +228,13 @@ impl App {
             filter: String::new(),
             message: None,
             dark_applied: None,
+            search: editor::Search::default(),
+            finding: false,
+            find_focus: false,
+            renames: std::collections::HashMap::new(),
+            alternate: String::new(),
         };
+        spelling::load_in_background();
         if let Some(path) = argument {
             app.open(path);
         } else if let Some(session) = session {
@@ -310,6 +338,13 @@ impl App {
         if !self.pages.has_focus(ui) {
             return;
         }
+        if pressed(command, Key::F) || pressed(command, Key::H) {
+            self.finding = true;
+            self.find_focus = true;
+            if let Some(word) = Some(self.editor.selected_text()).filter(|text| !text.is_empty() && !text.contains('\n')) {
+                self.search.find = word;
+            }
+        }
         if pressed(command, Key::A) {
             self.editor.select_all();
         }
@@ -373,7 +408,7 @@ impl App {
     }
 
     fn act(&mut self, ui: &egui::Ui, action: Action) {
-        self.pages.focus = !matches!(action, Action::Show(_) | Action::TitlePage | Action::Navigator | Action::Notes | Action::Dark);
+        self.pages.focus = !matches!(action, Action::Show(_) | Action::TitlePage | Action::Navigator | Action::Notes | Action::Dark | Action::Find);
         match action {
             Action::New => self.start(ui, Pending::New),
             Action::Open => self.start(ui, Pending::Open(None)),
@@ -391,7 +426,7 @@ impl App {
             Action::Paste => ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaste),
             Action::SelectAll => self.editor.select_all(),
             Action::Emphasis(emphasis) => self.editor.toggle_emphasis(emphasis),
-            Action::Kind(kind) => self.editor.set_kind(kind),
+            Action::Kind(kind) => self.editor.set_kind(&kind),
             Action::Dual => {
                 if !self.editor.toggle_dual() {
                     self.say(ui, "Select the second cue in two adjacent speeches");
@@ -404,6 +439,11 @@ impl App {
             Action::Navigator => self.settings.navigator = !self.settings.navigator,
             Action::Notes => self.settings.notes = !self.settings.notes,
             Action::Dark => self.settings.dark = !self.settings.dark,
+            Action::Spelling => self.settings.spelling = !self.settings.spelling,
+            Action::Find => {
+                self.finding = true;
+                self.find_focus = true;
+            }
             Action::Show(modal) => self.modal = modal,
         }
     }
@@ -411,7 +451,8 @@ impl App {
     fn ribbon(&mut self, ui: &mut egui::Ui) {
         let mut chosen = None;
         let selection = self.editor.selection().is_some();
-        let style = self.editor.block().style;
+        let kinds = self.editor.script.kinds();
+        let dialogue = self.editor.block().kind == DIALOGUE;
         let file = [
             (Icon::New, "New", Action::New, false, true),
             (Icon::Open, "Open", Action::Open, false, true),
@@ -429,24 +470,13 @@ impl App {
                     (Icon::Copy, "Copy", Action::Copy, false, selection),
                     (Icon::Paste, "Paste", Action::Paste, false, true),
                 ]));
-                group(ui, "Font", |ui| {
-                    for (label, on, emphasis) in [("B", style.bold, Emphasis::Bold), ("I", style.italic, Emphasis::Italic), ("U", style.underline, Emphasis::Underline)] {
-                        let text = match emphasis {
-                            Emphasis::Bold => RichText::new(label).strong(),
-                            Emphasis::Italic => RichText::new(label).italics(),
-                            Emphasis::Underline => RichText::new(label).underline(),
-                        };
-                        if ui.add_sized([30.0, 30.0], egui::Button::selectable(on, text.size(15.0))).clicked() {
-                            chosen = Some(Action::Emphasis(emphasis));
-                        }
-                    }
-                });
+                group(ui, "Font", |ui| self.font_buttons(ui, &mut chosen));
                 group(ui, "Script elements", |ui| {
                     let current = self.editor.block().kind.clone();
                     egui::ComboBox::from_id_salt("element").selected_text(current.clone()).width(150.0).show_ui(ui, |ui| {
-                        for kind in KINDS {
-                            if ui.selectable_label(current == kind, kind).clicked() {
-                                chosen = Some(Action::Kind(kind));
+                        for kind in &kinds {
+                            if ui.selectable_label(current == *kind, kind).clicked() {
+                                chosen = Some(Action::Kind(kind.clone()));
                             }
                         }
                     });
@@ -479,6 +509,21 @@ impl App {
                     (Icon::Paste, "Paste", Action::Paste, false, true),
                     (Icon::SelectAll, "Select all", Action::SelectAll, false, true),
                 ]));
+                group(ui, "Search", |ui| pick(ui, &mut chosen, &[(Icon::Find, "Find and replace", Action::Find, self.finding, true)]));
+            }
+            "Insert" => {
+                group(ui, "Script", |ui| pick(ui, &mut chosen, &[
+                    (Icon::Scene, "Scene", Action::Scene, false, true),
+                    (Icon::Symbol, "Symbol", Action::Show(Modal::Symbols), false, true),
+                ]));
+                group(ui, "Notes", |ui| pick(ui, &mut chosen, &[(Icon::Note, "Paragraph note", Action::Notes, false, true)]));
+            }
+            "Tools" => {
+                group(ui, "Proofing", |ui| pick(ui, &mut chosen, &[
+                    (Icon::Spelling, "Spelling", Action::Spelling, self.settings.spelling, true),
+                    (Icon::Find, "Find and replace", Action::Find, self.finding, true),
+                ]));
+                group(ui, "Script", |ui| pick(ui, &mut chosen, &[(Icon::Characters, "Characters", Action::Show(Modal::Characters), false, true)]));
             }
             "View" => {
                 group(ui, "Panels", |ui| pick(ui, &mut chosen, &panels));
@@ -490,18 +535,24 @@ impl App {
             "Format" => {
                 group(ui, "Elements", |ui| {
                     let current = self.editor.block().kind.clone();
-                    egui::Grid::new("kinds").num_columns(3).spacing([4.0, 2.0]).show(ui, |ui| {
-                        for (index, kind) in KINDS.iter().enumerate() {
-                            if ui.selectable_label(current == *kind, *kind).clicked() {
-                                chosen = Some(Action::Kind(kind));
+                    let columns = kinds.len().div_ceil(2);
+                    egui::Grid::new("kinds").num_columns(columns).spacing([4.0, 2.0]).show(ui, |ui| {
+                        for (index, kind) in kinds.iter().enumerate() {
+                            if ui.selectable_label(current == *kind, kind).clicked() {
+                                chosen = Some(Action::Kind(kind.clone()));
                             }
-                            if index % 3 == 2 {
+                            if index % columns == columns - 1 {
                                 ui.end_row();
                             }
                         }
                     });
                 });
-                group(ui, "Dialogue", |ui| pick(ui, &mut chosen, &[(Icon::Dual, "Dual dialogue", Action::Dual, false, true)]));
+                group(ui, "Custom", |ui| pick(ui, &mut chosen, &[(Icon::Elements, "Custom elements", Action::Show(Modal::CustomElements), false, true)]));
+                group(ui, "Font", |ui| self.font_buttons(ui, &mut chosen));
+                group(ui, "Dialogue", |ui| pick(ui, &mut chosen, &[
+                    (Icon::Dual, "Dual dialogue", Action::Dual, false, true),
+                    (Icon::Alternate, "Alternates", Action::Show(Modal::Alternates), false, dialogue),
+                ]));
                 group(ui, "Typing", |ui| pick(ui, &mut chosen, &[(Icon::Options, "Typing options", Action::Show(Modal::Typing), false, true)]));
             }
             _ => {
@@ -545,11 +596,55 @@ impl App {
         });
     }
 
+    fn font_buttons(&self, ui: &mut egui::Ui, chosen: &mut Option<Action>) {
+        for (label, emphasis) in [("B", Emphasis::Bold), ("I", Emphasis::Italic), ("U", Emphasis::Underline), ("S", Emphasis::Strike), ("H", Emphasis::Highlight)] {
+            let text = match emphasis {
+                Emphasis::Bold => RichText::new(label).strong(),
+                Emphasis::Italic => RichText::new(label).italics(),
+                Emphasis::Underline => RichText::new(label).underline(),
+                Emphasis::Strike => RichText::new(label).strikethrough(),
+                Emphasis::Highlight => RichText::new(label).background_color(rgb(0xffe680)).color(rgb(0x292c30)),
+            };
+            let hint = match emphasis {
+                Emphasis::Bold => "Bold",
+                Emphasis::Italic => "Italic",
+                Emphasis::Underline => "Underline",
+                Emphasis::Strike => "Strikethrough",
+                Emphasis::Highlight => "Highlight",
+            };
+            if ui.add_sized([30.0, 30.0], egui::Button::selectable(self.editor.emphasis_on(emphasis), text.size(15.0))).on_hover_text(hint).clicked() {
+                *chosen = Some(Action::Emphasis(emphasis));
+            }
+        }
+    }
+
     fn notes(&mut self, ui: &mut egui::Ui) {
         ui.add_space(8.0);
         ui.strong("Script notes");
         ui.add_space(4.0);
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            let current = self.editor.caret.block;
+            let mut note = self.editor.block().note.clone();
+            ui.weak(format!("This paragraph · page {}", self.pages.layout.page_of(current)));
+            if ui.add(egui::TextEdit::multiline(&mut note).hint_text("Write a note on this paragraph...").desired_rows(3).desired_width(f32::INFINITY)).changed() {
+                self.editor.edit_script(|script| script.blocks[current].note = note);
+            }
+            ui.add_space(8.0);
+            let others: Vec<usize> = (0..self.editor.script.blocks.len()).filter(|index| *index != current && !self.editor.script.blocks[*index].note.is_empty()).collect();
+            if !others.is_empty() {
+                ui.weak("Other paragraph notes");
+                for index in others {
+                    let block = &self.editor.script.blocks[index];
+                    let opening: String = block.text.chars().take(28).collect();
+                    let label = format!("p. {} · {}\n{}", self.pages.layout.page_of(index), opening, block.note);
+                    if ui.add(egui::Button::new(RichText::new(label).size(12.0)).wrap()).clicked() {
+                        self.editor.set_caret(Pos { block: index, offset: 0 }, false);
+                        self.pages.reveal = true;
+                        self.pages.focus = true;
+                    }
+                }
+                ui.add_space(8.0);
+            }
             let mut notes = self.editor.script.notes.clone();
             let mut remove = None;
             for (index, note) in notes.iter_mut().enumerate() {
@@ -688,6 +783,180 @@ impl App {
                     self.editor.edit_script(|script| script.options.auto_contd = contd);
                 }
             }
+            Modal::Symbols => {
+                window("Insert symbol").show(ui.ctx(), |ui| {
+                    egui::Grid::new("symbols").spacing([4.0, 4.0]).show(ui, |ui| {
+                        for (index, symbol) in SYMBOLS.iter().enumerate() {
+                            if ui.add_sized([34.0, 34.0], egui::Button::new(RichText::new(*symbol).size(17.0))).clicked() {
+                                self.editor.insert_symbol(symbol);
+                                next = Some((Modal::None, None));
+                            }
+                            if index % 10 == 9 {
+                                ui.end_row();
+                            }
+                        }
+                    });
+                    if ui.button("Close").clicked() {
+                        next = Some((Modal::None, None));
+                    }
+                });
+            }
+            Modal::Characters => {
+                let mut cast: Vec<(String, usize, usize)> = Vec::new();
+                for (index, block) in self.editor.script.blocks.iter().enumerate().filter(|(_, block)| block.kind == CHARACTER) {
+                    let name = slate_core::layout::speaker(&block.text);
+                    if name.is_empty() {
+                        continue;
+                    }
+                    match cast.iter_mut().find(|(known, _, _)| *known == name) {
+                        Some(entry) => entry.1 += 1,
+                        None => cast.push((name, 1, index)),
+                    }
+                }
+                cast.sort();
+                let mut rename = None;
+                let mut colors = self.editor.script.character_colors.clone();
+                window("Characters").show(ui.ctx(), |ui| {
+                    ui.set_width(560.0);
+                    if cast.is_empty() {
+                        ui.label("Add a Character element to the script to build the cast list.");
+                    }
+                    egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                        egui::Grid::new("cast").num_columns(5).spacing([10.0, 8.0]).show(ui, |ui| {
+                            for (name, speeches, first) in &cast {
+                                ui.strong(name);
+                                ui.weak(counted(*speeches, "speech"));
+                                let mut color = colors.get(name).copied().unwrap_or([0x87, 0xae, 0x9c]);
+                                let had = colors.contains_key(name);
+                                ui.horizontal(|ui| {
+                                    if egui::color_picker::color_edit_button_srgb(ui, &mut color).changed() || (had && color != colors[name]) {
+                                        colors.insert(name.clone(), color);
+                                    }
+                                    if had && ui.small_button("Clear").clicked() {
+                                        colors.remove(name);
+                                    }
+                                });
+                                let field = self.renames.entry(name.clone()).or_insert_with(|| name.clone());
+                                ui.horizontal(|ui| {
+                                    ui.add(egui::TextEdit::singleline(field).desired_width(140.0));
+                                    if ui.button("Rename").clicked() && !field.trim().is_empty() && field.trim().to_uppercase() != *name {
+                                        rename = Some((name.clone(), field.trim().to_string()));
+                                    }
+                                });
+                                if ui.button("Jump").clicked() {
+                                    self.editor.set_caret(Pos { block: *first, offset: 0 }, false);
+                                    self.pages.reveal = true;
+                                    next = Some((Modal::None, None));
+                                }
+                                ui.end_row();
+                            }
+                        });
+                    });
+                    ui.add_space(6.0);
+                    if ui.button("Close").clicked() {
+                        next = Some((Modal::None, None));
+                    }
+                });
+                if colors != self.editor.script.character_colors {
+                    self.editor.edit_script(|script| script.character_colors = colors);
+                }
+                if let Some((old, new)) = rename {
+                    let count = self.editor.rename_character(&old, &new);
+                    self.renames.clear();
+                    self.say(ui, format!("Renamed {old} to {} in {}", new.to_uppercase(), counted(count, "place")));
+                }
+            }
+            Modal::CustomElements => {
+                let mut elements = self.editor.script.custom_elements.clone();
+                window("Custom elements").show(ui.ctx(), |ui| {
+                    ui.set_width(620.0);
+                    ui.weak("Indent and width are in characters; a page line holds 60.");
+                    let mut remove = None;
+                    egui::Grid::new("custom").num_columns(6).spacing([10.0, 8.0]).show(ui, |ui| {
+                        for label in ["Name", "Indent", "Width", "Right-aligned", "Capitals", ""] {
+                            ui.weak(label);
+                        }
+                        ui.end_row();
+                        for (index, element) in elements.iter_mut().enumerate() {
+                            ui.add(egui::TextEdit::singleline(&mut element.name).desired_width(150.0));
+                            ui.add(egui::DragValue::new(&mut element.indent).range(0..=50));
+                            ui.add(egui::DragValue::new(&mut element.width).range(10..=60));
+                            ui.checkbox(&mut element.right, "");
+                            ui.checkbox(&mut element.uppercase, "");
+                            if ui.small_button("Delete").clicked() {
+                                remove = Some(index);
+                            }
+                            ui.end_row();
+                        }
+                    });
+                    if let Some(index) = remove {
+                        elements.remove(index);
+                    }
+                    ui.horizontal(|ui| {
+                        if ui.button("Add element").clicked() {
+                            elements.push(slate_core::model::CustomElement { name: format!("Element {}", elements.len() + 1), ..Default::default() });
+                        }
+                        if ui.button("Close").clicked() {
+                            next = Some((Modal::None, None));
+                        }
+                    });
+                });
+                if elements != self.editor.script.custom_elements {
+                    self.editor.edit_script(|script| script.custom_elements = elements);
+                }
+            }
+            Modal::Alternates => {
+                let index = self.editor.caret.block;
+                let block = self.editor.script.blocks[index].clone();
+                let mut change: Option<Box<dyn FnOnce(&mut Script)>> = None;
+                window("Alternate dialogue").show(ui.ctx(), |ui| {
+                    ui.set_width(480.0);
+                    if block.kind != DIALOGUE {
+                        ui.label("Put the caret in a line of dialogue to keep alternates for it.");
+                    } else {
+                        ui.weak("Current line");
+                        ui.label(&block.text);
+                        ui.add_space(6.0);
+                        for (position, line) in block.alternates.iter().enumerate() {
+                            ui.horizontal(|ui| {
+                                if ui.button("Use").clicked() {
+                                    let current = block.text.clone();
+                                    let chosen = line.clone();
+                                    change = Some(Box::new(move |script: &mut Script| {
+                                        let target = &mut script.blocks[index];
+                                        target.set_text(&chosen);
+                                        target.alternates[position] = current;
+                                    }));
+                                }
+                                if ui.button("Delete").clicked() {
+                                    change = Some(Box::new(move |script: &mut Script| {
+                                        script.blocks[index].alternates.remove(position);
+                                    }));
+                                }
+                                ui.label(line);
+                            });
+                        }
+                        ui.add_space(6.0);
+                        ui.add(egui::TextEdit::multiline(&mut self.alternate).hint_text("Write another version of this line...").desired_rows(2).desired_width(f32::INFINITY));
+                        ui.horizontal(|ui| {
+                            if ui.add_enabled(!self.alternate.trim().is_empty(), egui::Button::new("Add alternate")).clicked() {
+                                let line = std::mem::take(&mut self.alternate).trim().to_string();
+                                change = Some(Box::new(move |script: &mut Script| script.blocks[index].alternates.push(line)));
+                            }
+                            if ui.button("Keep current line as an alternate").clicked() {
+                                let line = block.text.clone();
+                                change = Some(Box::new(move |script: &mut Script| script.blocks[index].alternates.push(line)));
+                            }
+                        });
+                    }
+                    if ui.button("Close").clicked() {
+                        next = Some((Modal::None, None));
+                    }
+                });
+                if let Some(change) = change {
+                    self.editor.edit_script(change);
+                }
+            }
             Modal::TitlePage => {
                 let mut page = self.editor.script.title_page.clone().unwrap_or_default();
                 let before = page.clone();
@@ -737,6 +1006,61 @@ impl App {
         }
     }
 
+    fn find_window(&mut self, ui: &mut egui::Ui) {
+        if !self.finding {
+            return;
+        }
+        let mut open = true;
+        let mut message = None;
+        egui::Window::new("Find and replace").open(&mut open).collapsible(false).resizable(false).default_pos(ui.ctx().content_rect().right_top() + Vec2::new(-420.0, 170.0)).show(ui.ctx(), |ui| {
+            ui.set_width(360.0);
+            egui::Grid::new("find").num_columns(2).spacing([10.0, 8.0]).show(ui, |ui| {
+                ui.label("Find");
+                let find = ui.add(egui::TextEdit::singleline(&mut self.search.find).desired_width(260.0));
+                if self.find_focus {
+                    find.request_focus();
+                    self.find_focus = false;
+                }
+                if find.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
+                    self.editor.find(&self.search, true);
+                    self.pages.reveal = true;
+                    find.request_focus();
+                }
+                ui.end_row();
+                ui.label("Replace");
+                ui.add(egui::TextEdit::singleline(&mut self.search.replace).desired_width(260.0));
+                ui.end_row();
+            });
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut self.search.match_case, "Match case");
+                ui.checkbox(&mut self.search.whole_word, "Whole words");
+            });
+            let count = self.editor.matches(&self.search).len();
+            ui.weak(if self.search.find.is_empty() { String::new() } else { plural(count, "match", "matches") });
+            ui.horizontal(|ui| {
+                if ui.button("Previous").clicked() {
+                    self.editor.find(&self.search, false);
+                    self.pages.reveal = true;
+                }
+                if ui.button("Next").clicked() {
+                    self.editor.find(&self.search, true);
+                    self.pages.reveal = true;
+                }
+                if ui.button("Replace").clicked() {
+                    self.editor.replace_current(&self.search);
+                    self.pages.reveal = true;
+                }
+                if ui.button("Replace all").clicked() {
+                    message = Some(format!("Replaced {}", plural(self.editor.replace_all(&self.search), "match", "matches")));
+                }
+            });
+        });
+        self.finding = open;
+        if let Some(text) = message {
+            self.say(ui, text);
+        }
+    }
+
     fn store(&mut self) {
         if self.stored == Some(self.editor.revision) {
             return;
@@ -767,6 +1091,7 @@ impl eframe::App for App {
         self.editor.parentheses = self.settings.parentheses;
         self.editor.smart_quotes = self.settings.smart_quotes;
         self.editor.smart_dashes = self.settings.smart_dashes;
+        self.pages.spelling = self.settings.spelling;
         self.pages.layout.refresh(&self.editor);
         egui::Panel::top("top").show(ui, |ui| self.top(ui));
         egui::Panel::bottom("status").show(ui, |ui| self.status(ui));
@@ -781,6 +1106,7 @@ impl eframe::App for App {
             ui.add_enabled_ui(self.modal == Modal::None, |ui| self.pages.show(ui, &mut self.editor, self.settings.zoom, &colors));
         });
         self.modals(ui);
+        self.find_window(ui);
         self.store();
         if self.settings != before {
             self.settings.save();

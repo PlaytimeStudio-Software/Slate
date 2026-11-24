@@ -20,7 +20,6 @@ The earlier Electron app has been removed. It defined the behavior this roadmap 
 ### Known gaps in what exists
 
 - The Windows and macOS builds have not been run on those systems.
-- Final Draft paragraphs with mixed styling keep their text but lose the inline styling.
 - File dialogs and printing are untested outside development.
 
 ## Phases
@@ -36,14 +35,15 @@ Each phase ends with its features covered by tests in the crate that owns them a
 - Element picker when Enter is pressed on an empty line; a letter or the arrows choose.
 - Typing options (Format tab): automatic (CONT'D), saved with the script; brackets on new parentheticals, curly quotes and dashes from two hyphens, saved on the computer.
 
-### Phase 3: Editing depth (medium)
-- Find and replace.
-- Inline styling: bold, italic, underline, strikethrough and highlight on part of a paragraph, stored as ranges; round-trip through Final Draft and Fountain.
-- Character manager: rename everywhere, highlight colors.
-- Spelling with a dictionary and a per-script word list.
-- Paragraph-anchored notes, alternate dialogue, custom elements, insert symbol.
-- Input-method composition for languages that need it.
-- Word movement and selection (Ctrl/Cmd+arrows, double-click), page up and down.
+### Phase 3: Editing depth (done)
+- Find and replace (Ctrl/Cmd+F) with match case, whole words, previous/next, replace and replace all.
+- Inline styling: bold, italic, underline, strikethrough and highlight on any part of a paragraph, stored per character; with no selection the buttons set the style of what is typed next. Round-trips through Final Draft (including strikeout and highlight) and Fountain (bold, italic, underline).
+- Character manager: rename a character everywhere (cues, action and beats), highlight colors for cues, jump to the first speech.
+- Spelling: English dictionary (SCOWL/Hunspell) bundled, misspellings underlined, suggestions and "add to this script's dictionary" on right-click, words in capitals skipped.
+- Paragraph notes shown in the notes panel and marked in the page margin; alternate dialogue per line; custom elements with their own indent, width, alignment and capitals; insert symbol.
+- Word movement and selection (Ctrl/Option+arrows, double- and triple-click), Page Up/Down, Ctrl/Cmd+Home/End.
+- Input-method composition is wired in but untested; it needs checking with a Chinese or Japanese input method on a real machine.
+- Known limit: in Fountain, two differently emphasized runs that touch (for example bold directly followed by italic) cannot be written unambiguously and may read back as plain text.
 
 ### Phase 4: Files and formats (medium)
 - Open `.slate` and `.fdx` files by double-click (file association in the setup).
@@ -86,7 +86,7 @@ Each phase ends with its features covered by tests in the crate that owns them a
 |---|---|---|
 | 1 Windows check and polish (icons done) | none | small |
 | 2 Typing aids (done) | none | small |
-| 3 Editing depth | 2 | medium |
+| 3 Editing depth (done) | 2 | medium |
 | 4 Files and formats | inline styling from 3 for full Final Draft fidelity | medium |
 | 5 Views and writing modes | none | small to medium |
 | 6 Story tools | none | medium to large |

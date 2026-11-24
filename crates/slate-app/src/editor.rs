@@ -18,6 +18,32 @@ pub enum Emphasis {
     Bold,
     Italic,
     Underline,
+    Strike,
+    Highlight,
+}
+
+impl Emphasis {
+    fn flag(self, style: &mut Style) -> &mut bool {
+        match self {
+            Emphasis::Bold => &mut style.bold,
+            Emphasis::Italic => &mut style.italic,
+            Emphasis::Underline => &mut style.underline,
+            Emphasis::Strike => &mut style.strike,
+            Emphasis::Highlight => &mut style.highlight,
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct Search {
+    pub find: String,
+    pub replace: String,
+    pub match_case: bool,
+    pub whole_word: bool,
+}
+
+fn word_character(character: char) -> bool {
+    character.is_alphanumeric() || character == '\'' || character == '’'
 }
 
 pub struct Editor {
@@ -28,6 +54,7 @@ pub struct Editor {
     pub smart_quotes: bool,
     pub smart_dashes: bool,
     pub parentheses: bool,
+    pending: Option<Style>,
     undo: Vec<(Script, Pos)>,
     redo: Vec<(Script, Pos)>,
     run: Option<Run>,
@@ -36,10 +63,6 @@ pub struct Editor {
 const HISTORY: usize = 500;
 const INTROS: [&str; 6] = ["INT./EXT.", "EXT./INT.", "I/E.", "INT.", "EXT.", "EST."];
 const TRANSITIONS: [&str; 5] = ["FADE IN", "FADE OUT", "CUT TO", "DISSOLVE TO", "SMASH CUT TO"];
-
-fn byte_at(text: &str, offset: usize) -> usize {
-    text.char_indices().nth(offset).map_or(text.len(), |(index, _)| index)
-}
 
 fn length(text: &str) -> usize {
     text.chars().count()
@@ -86,7 +109,7 @@ impl Editor {
         if script.blocks.is_empty() {
             script.blocks.push(Block::new(SCENE_HEADING, ""));
         }
-        Self { script, caret: Pos::default(), anchor: None, revision: 0, smart_quotes: false, smart_dashes: false, parentheses: true, undo: Vec::new(), redo: Vec::new(), run: None }
+        Self { script, caret: Pos::default(), anchor: None, revision: 0, smart_quotes: false, smart_dashes: false, parentheses: true, pending: None, undo: Vec::new(), redo: Vec::new(), run: None }
     }
 
     pub fn block(&self) -> &Block {
@@ -130,6 +153,7 @@ impl Editor {
     fn restore(&mut self, undo: bool) {
         let (from, to) = if undo { (&mut self.undo, &mut self.redo) } else { (&mut self.redo, &mut self.undo) };
         if let Some((script, caret)) = from.pop() {
+            self.pending = None;
             to.push((std::mem::replace(&mut self.script, script), self.caret));
             self.caret = caret;
             self.anchor = None;
@@ -156,9 +180,9 @@ impl Editor {
         (from.block..=to.block)
             .map(|index| {
                 let text = &self.script.blocks[index].text;
-                let start = if index == from.block { byte_at(text, from.offset) } else { 0 };
-                let end = if index == to.block { byte_at(text, to.offset) } else { text.len() };
-                &text[start..end]
+                let start = if index == from.block { from.offset } else { 0 };
+                let end = if index == to.block { to.offset } else { usize::MAX };
+                text.chars().skip(start).take(end.saturating_sub(start)).collect::<String>()
             })
             .collect::<Vec<_>>()
             .join("\n")
@@ -166,22 +190,23 @@ impl Editor {
 
     fn remove_selection(&mut self) -> bool {
         let Some((from, to)) = self.selection() else { return false };
-        let tail = {
-            let text = &self.script.blocks[to.block].text;
-            text[byte_at(text, to.offset)..].to_string()
-        };
-        let head = &mut self.script.blocks[from.block].text;
-        head.truncate(byte_at(head, from.offset));
-        head.push_str(&tail);
+        let (tail, styles) = self.script.blocks[to.block].split_off(to.offset);
+        let head = &mut self.script.blocks[from.block];
+        head.remove(from.offset, head.len());
+        head.append(&tail, &styles);
         self.script.blocks.drain(from.block + 1..=to.block);
         self.caret = from;
         self.anchor = None;
         true
     }
 
+    fn capitalized(&self) -> bool {
+        self.script.shows_capitals(self.block())
+    }
+
     pub fn set_caret(&mut self, position: Pos, extend: bool) {
         let block = position.block.min(self.script.blocks.len() - 1);
-        let offset = position.offset.min(length(&self.script.blocks[block].text));
+        let offset = position.offset.min(self.script.blocks[block].len());
         if extend {
             self.anchor.get_or_insert(self.caret);
         } else {
@@ -189,6 +214,12 @@ impl Editor {
         }
         self.caret = Pos { block, offset };
         self.run = None;
+        self.pending = None;
+    }
+
+    pub fn select(&mut self, from: Pos, to: Pos) {
+        self.set_caret(from, false);
+        self.set_caret(to, true);
     }
 
     pub fn move_horizontal(&mut self, forward: bool, extend: bool) {
@@ -198,22 +229,71 @@ impl Editor {
             }
         }
         let Pos { block, offset } = self.caret;
-        let end = length(&self.block().text);
+        let end = self.block().len();
         let target = match (forward, offset) {
             (true, at) if at < end => Pos { block, offset: at + 1 },
             (true, _) if block + 1 < self.script.blocks.len() => Pos { block: block + 1, offset: 0 },
             (false, at) if at > 0 => Pos { block, offset: at - 1 },
-            (false, _) if block > 0 => Pos { block: block - 1, offset: length(&self.script.blocks[block - 1].text) },
+            (false, _) if block > 0 => Pos { block: block - 1, offset: self.script.blocks[block - 1].len() },
             _ => self.caret,
         };
         self.set_caret(target, extend);
     }
 
-    pub fn select_all(&mut self) {
+    pub fn move_word(&mut self, forward: bool, extend: bool) {
+        let characters: Vec<char> = self.block().text.chars().collect();
+        let Pos { block, mut offset } = self.caret;
+        if (forward && offset == characters.len()) || (!forward && offset == 0) {
+            return self.move_horizontal(forward, extend);
+        }
+        if forward {
+            while offset < characters.len() && !word_character(characters[offset]) {
+                offset += 1;
+            }
+            while offset < characters.len() && word_character(characters[offset]) {
+                offset += 1;
+            }
+        } else {
+            while offset > 0 && !word_character(characters[offset - 1]) {
+                offset -= 1;
+            }
+            while offset > 0 && word_character(characters[offset - 1]) {
+                offset -= 1;
+            }
+        }
+        self.set_caret(Pos { block, offset }, extend);
+    }
+
+    pub fn select_word(&mut self, at: Pos) {
+        let characters: Vec<char> = self.script.blocks[at.block].text.chars().collect();
+        let (mut start, mut end) = (at.offset.min(characters.len()), at.offset.min(characters.len()));
+        while start > 0 && word_character(characters[start - 1]) {
+            start -= 1;
+        }
+        while end < characters.len() && word_character(characters[end]) {
+            end += 1;
+        }
+        self.select(Pos { block: at.block, offset: start }, Pos { block: at.block, offset: end });
+    }
+
+    pub fn select_paragraph(&mut self, block: usize) {
+        let end = self.script.blocks[block].len();
+        self.select(Pos { block, offset: 0 }, Pos { block, offset: end });
+    }
+
+    pub fn document_edge(&mut self, end: bool, extend: bool) {
         let last = self.script.blocks.len() - 1;
-        self.anchor = Some(Pos::default());
-        self.caret = Pos { block: last, offset: length(&self.script.blocks[last].text) };
-        self.run = None;
+        let target = if end { Pos { block: last, offset: self.script.blocks[last].len() } } else { Pos::default() };
+        self.set_caret(target, extend);
+    }
+
+    pub fn select_all(&mut self) {
+        self.document_edge(false, false);
+        self.document_edge(true, true);
+    }
+
+    pub fn typing_style(&self) -> Style {
+        self.pending.unwrap_or_else(|| self.block().style_before(self.caret.offset))
     }
 
     pub fn insert(&mut self, text: &str) {
@@ -222,6 +302,7 @@ impl Editor {
             return;
         }
         let pasted = text.contains('\n') || self.selection().is_some();
+        let style = self.selection().map_or_else(|| self.typing_style(), |(from, _)| self.script.blocks[from.block].style_at(from.offset));
         self.checkpoint(if pasted { None } else { Some(Run::Typing(self.caret.block)) });
         self.remove_selection();
         let previous = self.caret.offset.checked_sub(1).and_then(|at| self.block().text.chars().nth(at));
@@ -232,28 +313,24 @@ impl Editor {
             "-" if self.smart_dashes && previous == Some('-') => {
                 self.caret.offset -= 1;
                 let offset = self.caret.offset;
-                let block = self.block_mut();
-                let at = byte_at(&block.text, offset);
-                block.text.remove(at);
+                self.block_mut().remove(offset, offset + 1);
                 "—".to_string()
             }
             _ => text,
         };
         let mut parts = text.split('\n');
         let first = parts.next().unwrap_or_default();
-        let first = if self.block().is_capitalized() { first.to_uppercase() } else { first.to_string() };
+        let first = if self.capitalized() { first.to_uppercase() } else { first.to_string() };
         let offset = self.caret.offset;
-        let block = self.block_mut();
-        let at = byte_at(&block.text, offset);
-        let tail = block.text.split_off(at);
-        block.text.push_str(&first);
+        let (tail, tail_styles) = self.block_mut().split_off(offset);
+        self.block_mut().insert(offset, &first, style);
         self.caret.offset += length(&first);
         for part in parts {
             self.caret.block += 1;
             self.caret.offset = length(part);
-            self.script.blocks.insert(self.caret.block, Block::new(ACTION, part));
+            self.script.blocks.insert(self.caret.block, Block::styled(ACTION, part, style));
         }
-        self.block_mut().text.push_str(&tail);
+        self.block_mut().append(&tail, &tail_styles);
     }
 
     pub fn erase(&mut self, forward: bool) {
@@ -263,13 +340,11 @@ impl Editor {
             return;
         }
         let Pos { block, offset } = self.caret;
-        let end = length(&self.block().text);
+        let end = self.block().len();
         if (forward && offset < end) || (!forward && offset > 0) {
             self.checkpoint(Some(Run::Erasing(block)));
             let at = if forward { offset } else { offset - 1 };
-            let text = &mut self.block_mut().text;
-            let start = byte_at(text, at);
-            text.remove(start);
+            self.block_mut().remove(at, at + 1);
             self.caret.offset = at;
             return;
         }
@@ -281,9 +356,9 @@ impl Editor {
         let removed = self.script.blocks.remove(second);
         let keep_blank = removed.kind == PARENTHETICAL && removed.text == "()";
         let target = &mut self.script.blocks[first];
-        self.caret = Pos { block: first, offset: length(&target.text) };
+        self.caret = Pos { block: first, offset: target.len() };
         if !keep_blank {
-            target.text.push_str(&removed.text);
+            target.append(&removed.text, &removed.styles);
         }
     }
 
@@ -296,15 +371,15 @@ impl Editor {
         let block = self.block_mut();
         let was_empty = block.text.is_empty();
         if block.text == "()" {
-            block.text.clear();
+            block.set_text("");
         }
         block.kind = kind.to_string();
         if kind == PARENTHETICAL && was_empty && parentheses {
-            block.text = "()".to_string();
-        } else if block.is_capitalized() {
-            block.text = block.text.to_uppercase();
+            block.set_text("()");
+        } else if self.capitalized() {
+            self.block_mut().capitalize();
         }
-        self.caret.offset = if self.block().text == "()" { 1 } else { self.caret.offset.min(length(&self.block().text)) };
+        self.caret.offset = if self.block().text == "()" { 1 } else { self.caret.offset.min(self.block().len()) };
         self.anchor = None;
     }
 
@@ -326,33 +401,32 @@ impl Editor {
         self.checkpoint(None);
         self.remove_selection();
         let offset = self.caret.offset;
-        let block = self.block_mut();
-        let at = byte_at(&block.text, offset);
-        let tail = block.text.split_off(at);
-        block.kind = infer_kind(&block.kind, &block.text);
-        if block.is_capitalized() {
-            block.text = block.text.to_uppercase();
+        let (tail, styles) = self.block_mut().split_off(offset);
+        let kind = infer_kind(&self.block().kind, &self.block().text);
+        self.block_mut().kind = kind;
+        if self.capitalized() {
+            self.block_mut().capitalize();
         }
-        let next = Block::new(enter_next(&block.kind), &tail);
+        let next = Block { kind: enter_next(&self.block().kind).to_string(), text: tail, styles, ..Block::default() };
         self.script.blocks.insert(self.caret.block + 1, next);
         self.caret = Pos { block: self.caret.block + 1, offset: 0 };
     }
 
     pub fn line_break(&mut self) {
+        let style = self.typing_style();
         self.checkpoint(None);
         self.remove_selection();
         let offset = self.caret.offset;
-        let block = self.block_mut();
-        let at = byte_at(&block.text, offset);
-        block.text.insert(at, '\n');
+        self.block_mut().insert(offset, "\n", style);
         self.caret.offset += 1;
     }
 
     pub fn tab(&mut self, backward: bool) {
         let kind = self.block().kind.clone();
+        let kinds = self.script.kinds();
+        let position = kinds.iter().position(|candidate| *candidate == kind).unwrap_or(0);
         if backward {
-            let position = KINDS.iter().position(|candidate| *candidate == kind).unwrap_or(0);
-            return self.set_kind(KINDS[(position + KINDS.len() - 1) % KINDS.len()]);
+            return self.set_kind(&kinds[(position + kinds.len() - 1) % kinds.len()]);
         }
         if let (true, Some(next)) = (self.is_blank(), tab_empty(&kind)) {
             return self.set_kind(next);
@@ -361,48 +435,147 @@ impl Editor {
             SCENE_HEADING => {
                 if !self.block().text.contains(" - ") {
                     self.checkpoint(None);
-                    let block = self.block_mut();
-                    block.text = format!("{} - ", block.text.trim_end());
-                    self.caret.offset = length(&self.block().text);
+                    let trimmed = self.block().text.trim_end().chars().count();
+                    let end = self.block().len();
+                    self.block_mut().replace(trimmed, end, " - ");
+                    self.caret.offset = self.block().len();
                     self.anchor = None;
                 }
             }
             CHARACTER | DIALOGUE => self.insert_after(PARENTHETICAL),
             PARENTHETICAL => self.insert_after(DIALOGUE),
             ACTION => self.set_kind(CHARACTER),
-            other => {
-                let position = KINDS.iter().position(|candidate| *candidate == other).unwrap_or(0);
-                self.set_kind(KINDS[(position + 1) % KINDS.len()]);
-            }
+            _ => self.set_kind(&kinds[(position + 1) % kinds.len()]),
         }
     }
 
     pub fn complete(&mut self, from: usize, value: &str) {
         self.checkpoint(None);
-        let block = self.block_mut();
-        let keep: String = block.text.chars().take(from).collect();
-        block.text = keep + value;
-        if block.is_capitalized() {
-            block.text = block.text.to_uppercase();
+        let end = self.block().len();
+        self.block_mut().replace(from, end, value);
+        if self.capitalized() {
+            self.block_mut().capitalize();
         }
-        self.caret.offset = length(&self.block().text);
+        self.caret.offset = self.block().len();
         self.anchor = None;
     }
 
+    pub fn emphasis_on(&self, emphasis: Emphasis) -> bool {
+        let mut style = match self.selection() {
+            Some((from, _)) => self.script.blocks[from.block].style_at(from.offset),
+            None => self.typing_style(),
+        };
+        *emphasis.flag(&mut style)
+    }
+
     pub fn toggle_emphasis(&mut self, emphasis: Emphasis) {
+        let Some((from, to)) = self.selection() else {
+            let mut style = self.typing_style();
+            let flag = emphasis.flag(&mut style);
+            *flag = !*flag;
+            self.pending = Some(style);
+            return;
+        };
+        let span = |index: usize| (if index == from.block { from.offset } else { 0 }, if index == to.block { to.offset } else { usize::MAX });
+        let all_on = (from.block..=to.block).all(|index| {
+            let (start, end) = span(index);
+            let block = &self.script.blocks[index];
+            block.styles[start.min(block.len())..end.min(block.len())].iter().all(|style| *emphasis.flag(&mut style.clone()))
+        });
         self.checkpoint(None);
-        let (first, last) = self.selection().map_or((self.caret.block, self.caret.block), |(from, to)| (from.block, to.block));
-        fn pick(style: &mut Style, emphasis: Emphasis) -> &mut bool {
-            match emphasis {
-                Emphasis::Bold => &mut style.bold,
-                Emphasis::Italic => &mut style.italic,
-                Emphasis::Underline => &mut style.underline,
+        for index in from.block..=to.block {
+            let (start, end) = span(index);
+            self.script.blocks[index].set_style(start, end, |style| *emphasis.flag(style) = !all_on);
+        }
+    }
+
+    pub fn find(&mut self, search: &Search, forward: bool) -> bool {
+        let matches = self.matches(search);
+        if matches.is_empty() {
+            return false;
+        }
+        let (start, end) = self.selection().unwrap_or((self.caret, self.caret));
+        let found = if forward {
+            matches.iter().find(|(from, _)| *from >= end && *from != start).or(matches.first())
+        } else {
+            matches.iter().rev().find(|(from, _)| *from < start).or(matches.last())
+        };
+        let (from, to) = *found.unwrap();
+        self.select(from, to);
+        true
+    }
+
+    pub fn matches(&self, search: &Search) -> Vec<(Pos, Pos)> {
+        let needle: Vec<char> = if search.match_case { search.find.chars().collect() } else { search.find.to_lowercase().chars().collect() };
+        if needle.is_empty() {
+            return Vec::new();
+        }
+        let mut found = Vec::new();
+        for (index, block) in self.script.blocks.iter().enumerate() {
+            let haystack: Vec<char> = block.text.chars().collect();
+            let folded: Vec<char> = if search.match_case { haystack.clone() } else { haystack.iter().map(|character| character.to_lowercase().next().unwrap_or(*character)).collect() };
+            let mut at = 0;
+            while at + needle.len() <= folded.len() {
+                let hit = folded[at..at + needle.len()] == needle[..];
+                let bounded = !search.whole_word || ((at == 0 || !word_character(haystack[at - 1])) && haystack.get(at + needle.len()).is_none_or(|next| !word_character(*next)));
+                if hit && bounded {
+                    found.push((Pos { block: index, offset: at }, Pos { block: index, offset: at + needle.len() }));
+                    at += needle.len();
+                } else {
+                    at += 1;
+                }
             }
         }
-        let on = !*pick(&mut self.script.blocks[first].style, emphasis);
-        for block in &mut self.script.blocks[first..=last] {
-            *pick(&mut block.style, emphasis) = on;
+        found
+    }
+
+    pub fn replace_current(&mut self, search: &Search) -> bool {
+        let current = self.selection();
+        if current.is_none_or(|selected| !self.matches(search).contains(&selected)) {
+            return self.find(search, true);
         }
+        let (from, to) = current.unwrap();
+        self.checkpoint(None);
+        self.script.blocks[from.block].replace(from.offset, to.offset, &search.replace);
+        self.set_caret(Pos { block: from.block, offset: from.offset + length(&search.replace) }, false);
+        self.find(search, true);
+        true
+    }
+
+    pub fn replace_all(&mut self, search: &Search) -> usize {
+        let matches = self.matches(search);
+        if matches.is_empty() {
+            return 0;
+        }
+        self.checkpoint(None);
+        for (from, to) in matches.iter().rev() {
+            self.script.blocks[from.block].replace(from.offset, to.offset, &search.replace);
+        }
+        self.set_caret(self.caret, false);
+        matches.len()
+    }
+
+    pub fn rename_character(&mut self, old: &str, new: &str) -> usize {
+        let search = Search { find: old.to_string(), replace: new.to_uppercase(), match_case: false, whole_word: true };
+        let count = self.replace_all(&search);
+        if let Some(color) = self.script.character_colors.remove(old) {
+            self.script.character_colors.insert(new.to_uppercase(), color);
+        }
+        for beat in &mut self.script.beats {
+            for field in [&mut beat.title, &mut beat.text] {
+                let mut block = Block::new(ACTION, field);
+                for (from, to) in Editor::new(Script { blocks: vec![block.clone()], ..Script::default() }).matches(&search).iter().rev() {
+                    block.replace(from.offset, to.offset, &search.replace);
+                }
+                *field = block.text;
+            }
+        }
+        count
+    }
+
+    pub fn insert_symbol(&mut self, symbol: &str) {
+        self.insert(symbol);
+        self.run = None;
     }
 
     pub fn toggle_dual(&mut self) -> bool {
@@ -509,6 +682,63 @@ mod tests {
         }
         editor.undo();
         assert_eq!(kinds(&editor), vec![pair(ACTION, "")]);
+    }
+
+    #[test]
+    fn emphasis_applies_to_the_selection_or_to_what_is_typed_next() {
+        let mut editor = Editor::new(Script { blocks: vec![Block::new(ACTION, "one two")], ..Script::default() });
+        editor.select(Pos { block: 0, offset: 4 }, Pos { block: 0, offset: 7 });
+        editor.toggle_emphasis(Emphasis::Bold);
+        let bold: Vec<bool> = editor.script.blocks[0].styles.iter().map(|style| style.bold).collect();
+        assert_eq!(bold, vec![false, false, false, false, true, true, true]);
+        editor.set_caret(Pos { block: 0, offset: 7 }, false);
+        editor.toggle_emphasis(Emphasis::Bold);
+        editor.toggle_emphasis(Emphasis::Italic);
+        editor.insert("!");
+        let last = editor.script.blocks[0].style_at(7);
+        assert!(!last.bold && last.italic);
+        editor.enter();
+        editor.undo();
+        assert_eq!(editor.script.blocks[0].len(), 8);
+    }
+
+    #[test]
+    fn find_and_replace_respect_case_and_whole_words() {
+        let blocks = vec![Block::new(ACTION, "Tom sees tomorrow."), Block::new(CHARACTER, "TOM"), Block::new(DIALOGUE, "Tom!")];
+        let mut editor = Editor::new(Script { blocks, ..Script::default() });
+        let mut search = Search { find: "tom".into(), replace: "Ann".into(), match_case: false, whole_word: true };
+        assert_eq!(editor.matches(&search).len(), 3);
+        assert!(editor.find(&search, true));
+        assert_eq!(editor.selected_text(), "TOM");
+        search.whole_word = false;
+        assert_eq!(editor.matches(&search).len(), 4);
+        search.match_case = true;
+        assert_eq!(editor.matches(&search).len(), 1);
+        search.match_case = false;
+        search.whole_word = true;
+        assert_eq!(editor.replace_all(&search), 3);
+        assert_eq!(kinds(&editor), vec![pair(ACTION, "Ann sees tomorrow."), pair(CHARACTER, "Ann"), pair(DIALOGUE, "Ann!")]);
+    }
+
+    #[test]
+    fn renaming_a_character_changes_cues_and_mentions() {
+        let blocks = vec![Block::new(ACTION, "Ellis waits."), Block::new(CHARACTER, "ELLIS (V.O.)"), Block::new(DIALOGUE, "Hi.")];
+        let mut editor = Editor::new(Script { blocks, ..Script::default() });
+        editor.script.character_colors.insert("ELLIS".into(), [1, 2, 3]);
+        assert_eq!(editor.rename_character("ELLIS", "Mara"), 2);
+        assert_eq!(kinds(&editor)[..2], [pair(ACTION, "MARA waits."), pair(CHARACTER, "MARA (V.O.)")]);
+        assert_eq!(editor.script.character_colors.get("MARA"), Some(&[1, 2, 3]));
+    }
+
+    #[test]
+    fn words_move_and_select_by_whole_words() {
+        let mut editor = Editor::new(Script { blocks: vec![Block::new(ACTION, "it's a long day")], ..Script::default() });
+        editor.move_word(true, false);
+        assert_eq!(editor.caret.offset, 4);
+        editor.move_word(true, true);
+        assert_eq!(editor.selected_text(), " a");
+        editor.select_word(Pos { block: 0, offset: 9 });
+        assert_eq!(editor.selected_text(), "long");
     }
 
     #[test]

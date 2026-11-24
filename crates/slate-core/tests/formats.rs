@@ -7,7 +7,7 @@ fn fixture(name: &str) -> String {
 }
 
 fn shape(script: &Script) -> Vec<(String, String, Style, bool, bool, bool, Option<String>)> {
-    script.blocks.iter().map(|block| (block.kind.clone(), block.text.clone(), block.style, block.dual, block.centered, block.page_break, block.scene_number.clone())).collect()
+    script.blocks.iter().map(|block| (block.kind.clone(), block.text.clone(), block.style_at(0), block.dual, block.centered, block.page_break, block.scene_number.clone())).collect()
 }
 
 fn row(kind: &str, text: &str) -> (String, String, Style, bool, bool, bool, Option<String>) {
@@ -65,7 +65,7 @@ fn final_draft_import_reads_the_title_page_and_every_element() {
     let mut heading = row(SCENE_HEADING, "EXT. HARBOR - NIGHT");
     heading.6 = Some("1".into());
     let mut styled = row(DIALOGUE, "Last boat.");
-    styled.2 = Style { bold: true, italic: false, underline: true };
+    styled.2 = Style { bold: true, underline: true, ..Style::default() };
     let mut dual = row(CHARACTER, "MARA");
     dual.3 = true;
     let mut end = row(ACTION, "THE END");
@@ -83,6 +83,45 @@ fn final_draft_import_reads_the_title_page_and_every_element() {
         row(TRANSITION, "CUT TO:"),
         end,
     ]);
+}
+
+#[test]
+fn final_draft_keeps_styling_inside_a_paragraph() {
+    let script = fdx::parse(&fixture("sample.fdx"), "Imported").unwrap();
+    let action = &script.blocks[1];
+    let italic_from = action.text.chars().position(|character| character == 'A').unwrap();
+    assert!(!action.style_at(italic_from - 1).italic && action.style_at(italic_from).italic && action.style_at(action.len() - 1).italic);
+}
+
+fn mixed() -> Script {
+    let mut block = Block::new(ACTION, "");
+    let italic = Style { italic: true, ..Style::default() };
+    let bold = Style { bold: true, ..Style::default() };
+    let underline = Style { underline: true, ..Style::default() };
+    for (text, style) in [("Plain ", Style::default()), ("leaning", italic), (" then ", Style::default()), ("heavy", bold), (" and ", Style::default()), ("lined", underline), (" *star*.", Style::default())] {
+        block.insert(block.len(), text, style);
+    }
+    let mut script = Script::new("Mixed");
+    script.blocks = vec![block];
+    script
+}
+
+#[test]
+fn styling_inside_a_paragraph_survives_fountain() {
+    let script = mixed();
+    let text = fountain::format(&script);
+    assert!(text.contains("!Plain *leaning* then **heavy** and _lined_ \\*star\\*."), "{text}");
+    assert_eq!(fountain::parse(&text, "Mixed").blocks, script.blocks);
+}
+
+#[test]
+fn styling_inside_a_paragraph_survives_final_draft() {
+    let mut script = mixed();
+    script.blocks[0].set_style(0, 5, |style| {
+        style.strike = true;
+        style.highlight = true;
+    });
+    assert_eq!(fdx::parse(&fdx::format(&script), "Mixed").unwrap().blocks, script.blocks);
 }
 
 #[test]
@@ -111,4 +150,12 @@ fn headings_and_cues_export_in_capitals() {
 fn native_files_read_back_unchanged() {
     let script = fountain::parse(&fixture("sample.fountain"), "Imported");
     assert_eq!(Script::from_json(&script.to_json()).unwrap(), script);
+}
+
+#[test]
+fn older_native_files_with_one_style_per_paragraph_still_open() {
+    let source = r#"{"title":"Old","blocks":[{"kind":"Action","text":"Loud\tline","style":{"bold":true}}]}"#;
+    let block = &Script::from_json(source).unwrap().blocks[0];
+    assert_eq!(block.text, "Loud    line");
+    assert!(block.styles.iter().all(|style| style.bold) && block.len() == 12);
 }

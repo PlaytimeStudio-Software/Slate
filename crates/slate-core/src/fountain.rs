@@ -8,33 +8,83 @@ static HEADING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(?:INT\.?\s
 static SCENE_NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+#([\w.-]+)#$").unwrap());
 static CUE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\p{Lu}\d][\p{Lu}\d .’'_-]*(?:\s*\([^)]*\))?\s*\^?$").unwrap());
 static SECTION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^#{1,6}\s+").unwrap());
-static ESCAPED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\([\\*_])").unwrap());
-static EMPHASIS: LazyLock<[(Regex, Style); 5]> = LazyLock::new(|| {
-    let style = |bold, italic, underline| Style { bold, italic, underline };
-    [
-        (Regex::new(r"(?s)^_(.+)_$").unwrap(), style(false, false, true)),
-        (Regex::new(r"(?s)^\*\*\*(.+)\*\*\*$").unwrap(), style(true, true, false)),
-        (Regex::new(r"(?s)^\*\*(.+)\*\*$").unwrap(), style(true, false, false)),
-        (Regex::new(r"(?s)^\*([^*].*)\*$").unwrap(), style(false, true, false)),
-        (Regex::new(r"(?s)^_(.+)_$").unwrap(), style(false, false, true)),
-    ]
-});
-
 const FIELDS: [(&str, &str); 5] = [("credit", "Credit"), ("author", "Author"), ("source", "Source"), ("draftdate", "Draft date"), ("contact", "Contact")];
 
-fn whole_emphasis(value: &str) -> (String, Style) {
-    let mut style = Style::default();
-    let mut text = value.to_string();
-    for (pattern, add) in EMPHASIS.iter() {
-        if let Some(found) = pattern.captures(&text) {
-            let inner = found[1].to_string();
-            text = inner;
-            style.bold |= add.bold;
-            style.italic |= add.italic;
-            style.underline |= add.underline;
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Token {
+    Text(char),
+    Mark(usize),
+}
+
+const MARKS: [&str; 4] = ["*", "**", "***", "_"];
+
+fn inline(value: &str) -> (String, Vec<Style>) {
+    let characters: Vec<char> = value.chars().collect();
+    let mut tokens = Vec::new();
+    let mut index = 0;
+    while index < characters.len() {
+        match characters[index] {
+            '\\' if characters.get(index + 1).is_some_and(|next| "\\*_".contains(*next)) => {
+                tokens.push(Token::Text(characters[index + 1]));
+                index += 2;
+            }
+            '*' => {
+                let count = characters[index..].iter().take(3).take_while(|character| **character == '*').count();
+                tokens.push(Token::Mark(count - 1));
+                index += count;
+            }
+            '_' => {
+                tokens.push(Token::Mark(3));
+                index += 1;
+            }
+            character => {
+                tokens.push(Token::Text(character));
+                index += 1;
+            }
         }
     }
-    (ESCAPED.replace_all(&text, "$1").into_owned(), style)
+    let mut partner = vec![None; tokens.len()];
+    for opening in 0..tokens.len() {
+        if let (Token::Mark(mark), None) = (tokens[opening], partner[opening]) {
+            if let Some(closing) = (opening + 1..tokens.len()).find(|candidate| partner[*candidate].is_none() && tokens[*candidate] == Token::Mark(mark)) {
+                partner[opening] = Some(closing);
+                partner[closing] = Some(opening);
+            }
+        }
+    }
+    let mut depth = [0usize; 3];
+    let mut text = String::new();
+    let mut styles = Vec::new();
+    for (position, token) in tokens.iter().enumerate() {
+        match (*token, partner[position]) {
+            (Token::Mark(mark), Some(other)) => {
+                let flags: &[usize] = match mark {
+                    0 => &[1],
+                    1 => &[0],
+                    2 => &[0, 1],
+                    _ => &[2],
+                };
+                for flag in flags {
+                    if other > position {
+                        depth[*flag] += 1;
+                    } else {
+                        depth[*flag] -= 1;
+                    }
+                }
+            }
+            (Token::Mark(mark), None) => {
+                for character in MARKS[mark].chars() {
+                    text.push(character);
+                    styles.push(Style { bold: depth[0] > 0, italic: depth[1] > 0, underline: depth[2] > 0, ..Style::default() });
+                }
+            }
+            (Token::Text(character), _) => {
+                text.push(character);
+                styles.push(Style { bold: depth[0] > 0, italic: depth[1] > 0, underline: depth[2] > 0, ..Style::default() });
+            }
+        }
+    }
+    (text, styles)
 }
 
 fn title_field<'a>(page: &'a mut TitlePage, key: &str) -> Option<&'a mut String> {
@@ -49,8 +99,8 @@ fn title_field<'a>(page: &'a mut TitlePage, key: &str) -> Option<&'a mut String>
 }
 
 fn block(kind: &str, value: &str) -> Block {
-    let (text, style) = whole_emphasis(value);
-    Block { kind: kind.to_string(), text, style, ..Block::default() }
+    let (text, styles) = inline(value);
+    Block { kind: kind.to_string(), text, styles, ..Block::default() }
 }
 
 fn is_forced_heading(line: &str) -> bool {
@@ -134,7 +184,7 @@ pub fn parse(source: &str, name: &str) -> Script {
         }
         let upper_cue = CUE.is_match(&line) && line.chars().any(char::is_uppercase);
         if dialogue && !previous_blank {
-            let inner = whole_emphasis(&line).0;
+            let inner = inline(&line).0;
             let parenthetical = inner.len() > 2 && inner.starts_with('(') && inner.ends_with(')');
             script.blocks.push(block(if parenthetical { PARENTHETICAL } else { DIALOGUE }, &line));
         } else if line.starts_with('!') {
@@ -165,14 +215,19 @@ pub fn parse(source: &str, name: &str) -> Script {
         }
         previous_blank = false;
     }
+    script.normalize();
     script
 }
 
-pub fn export_case(block: &Block) -> String {
-    if block.is_capitalized() { block.text.to_uppercase() } else { block.text.clone() }
+pub fn export_case(script: &Script, block: &Block) -> Block {
+    let mut block = block.clone();
+    if script.shows_capitals(&block) {
+        block.capitalize();
+    }
+    block
 }
 
-fn emphasis(text: &str, style: &Style) -> String {
+fn escaped(text: &str) -> String {
     let mut value = String::new();
     for character in text.chars() {
         if matches!(character, '\\' | '*' | '_') {
@@ -180,11 +235,26 @@ fn emphasis(text: &str, style: &Style) -> String {
         }
         value.push(character);
     }
-    let stars = "*".repeat(if style.bold { 2 } else { 0 } + if style.italic { 1 } else { 0 });
-    if !value.is_empty() && !stars.is_empty() {
-        value = format!("{stars}{value}{stars}");
+    value
+}
+
+fn emphasis(block: &Block) -> String {
+    let characters: Vec<char> = block.text.chars().collect();
+    let mut output = String::new();
+    let mut start = 0;
+    while start < characters.len() {
+        let style = block.style_at(start);
+        let same = |other: Style| (other.bold, other.italic, other.underline) == (style.bold, style.italic, style.underline);
+        let end = (start..characters.len()).find(|at| !same(block.style_at(*at))).unwrap_or(characters.len());
+        let stars = "*".repeat(if style.bold { 2 } else { 0 } + if style.italic { 1 } else { 0 });
+        let mut run = format!("{stars}{}{stars}", escaped(&characters[start..end].iter().collect::<String>()));
+        if style.underline {
+            run = format!("_{run}_");
+        }
+        output.push_str(&run);
+        start = end;
     }
-    if !value.is_empty() && style.underline { format!("_{value}_") } else { value }
+    output
 }
 
 pub fn format(script: &Script) -> String {
@@ -201,9 +271,10 @@ pub fn format(script: &Script) -> String {
     }
     let mut chunks: Vec<Vec<String>> = Vec::new();
     let mut in_speech = false;
-    for block in &script.blocks {
-        let text = export_case(block);
-        let styled = emphasis(&text, &block.style);
+    for original in &script.blocks {
+        let block = &export_case(script, original);
+        let text = block.text.clone();
+        let styled = emphasis(block);
         if block.page_break {
             chunks.push(vec!["===".to_string()]);
         } else if block.kind == CHARACTER {
@@ -214,8 +285,12 @@ pub fn format(script: &Script) -> String {
             chunks.last_mut().unwrap().push(if styled.is_empty() { "  ".to_string() } else { styled });
             continue;
         } else if in_speech && block.kind == PARENTHETICAL {
-            let wrapped = if text.starts_with('(') && text.ends_with(')') { text } else { format!("({text})") };
-            chunks.last_mut().unwrap().push(emphasis(&wrapped, &block.style));
+            let mut wrapped = block.clone();
+            if !(text.starts_with('(') && text.ends_with(')')) {
+                wrapped.insert(0, "(", block.style_at(0));
+                wrapped.insert(wrapped.len(), ")", block.style_before(block.len()));
+            }
+            chunks.last_mut().unwrap().push(emphasis(&wrapped));
             continue;
         } else if block.kind == SCENE_HEADING {
             let number = block.scene_number.as_ref().map(|number| format!(" #{number}#")).unwrap_or_default();

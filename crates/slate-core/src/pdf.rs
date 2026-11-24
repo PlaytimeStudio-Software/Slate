@@ -63,16 +63,30 @@ pub fn export(script: &Script) -> Vec<u8> {
             text_at(&mut stream, 0, 540.0 - label.chars().count() as f32 * COLUMN, 750.0, &label);
         }
         for entry in &page.entries {
-            let font = usize::from(entry.style.bold) + 2 * usize::from(entry.style.italic);
             for (offset, line) in entry.lines.iter().enumerate() {
                 let x = LEFT + column(entry, line) as f32 * COLUMN;
                 let y = FIRST_BASELINE - (entry.line - 1 + offset) as f32 * 12.0;
-                text_at(&mut stream, font, x, y, line);
-                if entry.style.underline && !line.is_empty() {
-                    stream.extend(format!("0.6 w {x:.2} {:.2} m {:.2} {:.2} l S\n", y - 1.5, x + line.chars().count() as f32 * COLUMN, y - 1.5).bytes());
+                let characters: Vec<char> = line.chars().collect();
+                let styles = &entry.styles[offset];
+                let mut start = 0;
+                while start < characters.len() {
+                    let style = styles.get(start).copied().unwrap_or_default();
+                    let end = (start..characters.len()).find(|at| styles.get(*at).copied().unwrap_or_default() != style).unwrap_or(characters.len());
+                    let (left, right) = (x + start as f32 * COLUMN, x + end as f32 * COLUMN);
+                    if style.highlight {
+                        stream.extend(format!("1 0.93 0.45 rg {left:.2} {:.2} {:.2} 12 re f 0 g\n", y - 3.0, right - left).bytes());
+                    }
+                    let text: String = characters[start..end].iter().collect();
+                    text_at(&mut stream, usize::from(style.bold) + 2 * usize::from(style.italic), left, y, &text);
+                    for (on, lift) in [(style.underline, -1.5), (style.strike, 3.5)] {
+                        if on {
+                            stream.extend(format!("0.6 w {left:.2} {:.2} m {right:.2} {:.2} l S\n", y + lift, y + lift).bytes());
+                        }
+                    }
+                    start = end;
                 }
                 if let (0, Some(number)) = (offset, &entry.number) {
-                    text_at(&mut stream, font, LEFT - 5.0 * COLUMN, y, number);
+                    text_at(&mut stream, 0, LEFT - 5.0 * COLUMN, y, number);
                 }
             }
         }

@@ -15,9 +15,51 @@ pub const KINDS: [&str; 9] = [SCENE_HEADING, ACTION, CHARACTER, PARENTHETICAL, D
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Style {
+    #[serde(skip_serializing_if = "is_false")]
     pub bold: bool,
+    #[serde(skip_serializing_if = "is_false")]
     pub italic: bool,
+    #[serde(skip_serializing_if = "is_false")]
     pub underline: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    pub strike: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    pub highlight: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
+}
+
+impl Style {
+    pub fn is_plain(&self) -> bool {
+        *self == Style::default()
+    }
+}
+
+mod runs {
+    use super::Style;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn plain(styles: &[Style]) -> bool {
+        styles.iter().all(Style::is_plain)
+    }
+
+    pub fn serialize<S: Serializer>(styles: &[Style], serializer: S) -> Result<S::Ok, S::Error> {
+        let mut runs: Vec<(usize, Style)> = Vec::new();
+        for style in styles {
+            match runs.last_mut() {
+                Some((count, last)) if last == style => *count += 1,
+                _ => runs.push((1, *style)),
+            }
+        }
+        runs.serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Style>, D::Error> {
+        let runs = Vec::<(usize, Style)>::deserialize(deserializer)?;
+        Ok(runs.into_iter().flat_map(|(count, style)| std::iter::repeat_n(style, count)).collect())
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,20 +67,124 @@ pub struct Style {
 pub struct Block {
     pub kind: String,
     pub text: String,
-    pub style: Style,
+    #[serde(with = "runs", skip_serializing_if = "runs::plain")]
+    pub styles: Vec<Style>,
+    #[serde(rename = "style", skip_serializing)]
+    pub legacy_style: Option<Style>,
     pub dual: bool,
     pub centered: bool,
     pub page_break: bool,
     pub scene_number: Option<String>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub note: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub alternates: Vec<String>,
+}
+
+fn byte_at(text: &str, offset: usize) -> usize {
+    text.char_indices().nth(offset).map_or(text.len(), |(index, _)| index)
 }
 
 impl Block {
     pub fn new(kind: &str, text: &str) -> Self {
-        Self { kind: kind.to_string(), text: text.to_string(), ..Self::default() }
+        Self::styled(kind, text, Style::default())
+    }
+
+    pub fn styled(kind: &str, text: &str, style: Style) -> Self {
+        Self { kind: kind.to_string(), text: text.to_string(), styles: vec![style; text.chars().count()], ..Self::default() }
     }
 
     pub fn is_capitalized(&self) -> bool {
         [SCENE_HEADING, CHARACTER, TRANSITION, SHOT].contains(&self.kind.as_str())
+    }
+
+    pub fn len(&self) -> usize {
+        self.styles.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.styles.is_empty()
+    }
+
+    pub fn style_at(&self, at: usize) -> Style {
+        self.styles.get(at).or(self.styles.last()).copied().unwrap_or_default()
+    }
+
+    pub fn style_before(&self, at: usize) -> Style {
+        at.checked_sub(1).map_or_else(|| self.style_at(0), |previous| self.style_at(previous))
+    }
+
+    pub fn normalize(&mut self) {
+        if self.text.contains('\t') {
+            let mut text = String::new();
+            let mut styles = Vec::new();
+            for (index, character) in self.text.chars().enumerate() {
+                let style = self.styles.get(index).copied().or(self.legacy_style).unwrap_or_default();
+                let count = if character == '\t' { 4 } else { 1 };
+                for _ in 0..count {
+                    text.push(if character == '\t' { ' ' } else { character });
+                    styles.push(style);
+                }
+            }
+            self.text = text;
+            self.styles = styles;
+        }
+        let fill = self.legacy_style.take().unwrap_or_else(|| self.styles.last().copied().unwrap_or_default());
+        self.styles.resize(self.text.chars().count(), fill);
+    }
+
+    pub fn insert(&mut self, at: usize, text: &str, style: Style) {
+        let at = at.min(self.len());
+        self.text.insert_str(byte_at(&self.text, at), text);
+        self.styles.splice(at..at, std::iter::repeat_n(style, text.chars().count()));
+    }
+
+    pub fn remove(&mut self, from: usize, to: usize) {
+        let (from, to) = (from.min(self.len()), to.min(self.len()));
+        if from >= to {
+            return;
+        }
+        self.text.replace_range(byte_at(&self.text, from)..byte_at(&self.text, to), "");
+        self.styles.drain(from..to);
+    }
+
+    pub fn replace(&mut self, from: usize, to: usize, text: &str) {
+        let style = if from < self.len() { self.style_at(from) } else { self.style_before(from) };
+        self.remove(from, to);
+        self.insert(from, text, style);
+    }
+
+    pub fn split_off(&mut self, at: usize) -> (String, Vec<Style>) {
+        let at = at.min(self.len());
+        let text = self.text.split_off(byte_at(&self.text, at));
+        (text, self.styles.split_off(at))
+    }
+
+    pub fn append(&mut self, text: &str, styles: &[Style]) {
+        self.text.push_str(text);
+        self.styles.extend_from_slice(styles);
+    }
+
+    pub fn set_text(&mut self, text: &str) {
+        let style = self.style_at(0);
+        self.text = text.to_string();
+        self.styles = vec![style; text.chars().count()];
+    }
+
+    pub fn capitalize(&mut self) {
+        let upper = self.text.to_uppercase();
+        if upper.chars().count() == self.len() {
+            self.text = upper;
+        } else {
+            self.set_text(&upper);
+        }
+    }
+
+    pub fn set_style(&mut self, from: usize, to: usize, change: impl Fn(&mut Style)) {
+        let to = to.min(self.len());
+        for style in &mut self.styles[from.min(to)..to] {
+            change(style);
+        }
     }
 }
 
@@ -62,6 +208,22 @@ pub struct Beat {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct CustomElement {
+    pub name: String,
+    pub indent: usize,
+    pub width: usize,
+    pub right: bool,
+    pub uppercase: bool,
+}
+
+impl Default for CustomElement {
+    fn default() -> Self {
+        Self { name: String::new(), indent: 0, width: 60, right: false, uppercase: false }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ScriptOptions {
     pub auto_contd: bool,
 }
@@ -81,6 +243,12 @@ pub struct Script {
     pub blocks: Vec<Block>,
     pub notes: Vec<String>,
     pub beats: Vec<Beat>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub custom_elements: Vec<CustomElement>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub character_colors: std::collections::BTreeMap<String, [u8; 3]>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dictionary: Vec<String>,
 }
 
 pub struct Scene {
@@ -114,6 +282,30 @@ impl Script {
         scenes
     }
 
+    pub fn normalize(&mut self) {
+        for block in &mut self.blocks {
+            block.normalize();
+        }
+    }
+
+    pub fn kinds(&self) -> Vec<String> {
+        let mut kinds: Vec<String> = KINDS.iter().map(|kind| kind.to_string()).collect();
+        for element in &self.custom_elements {
+            if !element.name.is_empty() && !kinds.contains(&element.name) {
+                kinds.push(element.name.clone());
+            }
+        }
+        kinds
+    }
+
+    pub fn custom(&self, kind: &str) -> Option<&CustomElement> {
+        self.custom_elements.iter().find(|element| element.name == kind)
+    }
+
+    pub fn shows_capitals(&self, block: &Block) -> bool {
+        block.is_capitalized() || self.custom(&block.kind).is_some_and(|element| element.uppercase)
+    }
+
     pub fn word_count(&self) -> usize {
         self.blocks.iter().map(|block| block.text.split_whitespace().count()).sum()
     }
@@ -123,7 +315,8 @@ impl Script {
     }
 
     pub fn from_json(source: &str) -> Result<Self, String> {
-        let script: Script = serde_json::from_str(source).map_err(|error| format!("Not a Slate script: {error}"))?;
+        let mut script: Script = serde_json::from_str(source).map_err(|error| format!("Not a Slate script: {error}"))?;
+        script.normalize();
         if script.blocks.is_empty() {
             return Err("The file contains no screenplay paragraphs.".to_string());
         }

@@ -90,6 +90,13 @@ fn a_parenthetical_inside_a_speech_follows_the_dialogue_without_a_blank_line() {
 }
 
 #[test]
+fn custom_elements_use_their_own_margins_and_capitals() {
+    let mut script = script(&[("Lyric", "la la la")]);
+    script.custom_elements.push(CustomElement { name: "Lyric".into(), indent: 10, width: 30, right: false, uppercase: true });
+    assert_eq!(plain_text(&script), "          LA LA LA");
+}
+
+#[test]
 fn pdf_export_has_one_page_object_per_page() {
     let script = long();
     let bytes = pdf::export(&script);

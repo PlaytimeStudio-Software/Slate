@@ -6,7 +6,7 @@ pub struct Entry {
     pub index: Option<usize>,
     pub kind: String,
     pub settings: Settings,
-    pub style: Style,
+    pub styles: Vec<Vec<Style>>,
     pub lines: Vec<String>,
     pub starts: Vec<usize>,
     pub line: usize,
@@ -79,25 +79,33 @@ impl Builder {
 
 fn cue(lines: Vec<String>) -> Entry {
     let count = lines.len();
-    Entry { index: None, kind: CHARACTER.to_string(), settings: screenplay_settings(CHARACTER, false), style: Style::default(), lines, starts: vec![0; count], line: 0, number: None }
+    let styles = lines.iter().map(|line| vec![Style::default(); line.chars().count()]).collect();
+    Entry { index: None, kind: CHARACTER.to_string(), settings: screenplay_settings(CHARACTER, false), styles, lines, starts: vec![0; count], line: 0, number: None }
 }
 
 fn displayed(script: &Script, index: usize) -> (String, String) {
     let block = &script.blocks[index];
-    let upper = if block.is_capitalized() { block.text.to_uppercase() } else { block.text.clone() };
+    let upper = if script.shows_capitals(block) { block.text.to_uppercase() } else { block.text.clone() };
     let shown = if auto_contd(script, index) { format!("{upper} (CONT'D)") } else { upper.clone() };
-    (upper, shown.replace('\t', "    "))
+    (upper, shown)
 }
 
 fn block_entry(script: &Script, index: usize) -> Entry {
     let block = &script.blocks[index];
     let settings = block_settings(script, index);
-    let rows = wrap_rows(&displayed(script, index).1, settings.width);
+    let (upper, shown) = displayed(script, index);
+    let rows = wrap_rows(&shown, settings.width);
+    let mapped = upper.chars().count() == block.len();
+    let style = |at: usize| match (mapped, at < block.len()) {
+        (true, true) => block.styles[at],
+        (true, false) => Style::default(),
+        (false, _) => block.style_at(0),
+    };
     Entry {
         index: Some(index),
         kind: block.kind.clone(),
         settings,
-        style: block.style,
+        styles: rows.iter().map(|row| (row.start..row.start + row.text.chars().count()).map(style).collect()).collect(),
         starts: rows.iter().map(|row| row.start).collect(),
         lines: rows.into_iter().map(|row| row.text).collect(),
         line: 0,
@@ -170,7 +178,7 @@ pub fn paginate(script: &Script, include_outline: bool) -> Pagination {
         }
         let mut entry = block_entry(script, index);
         let settings = entry.settings;
-        let splittable = displayed(script, index).1.chars().count() == block.text.chars().count();
+        let splittable = displayed(script, index).1.chars().count() == block.len();
         let next_kind = blocks.get(index + 1).map(|next| next.kind.as_str());
         let keeps_next = block.kind == SCENE_HEADING
             || (block.kind == CHARACTER && matches!(next_kind, Some(DIALOGUE) | Some(PARENTHETICAL)))
@@ -193,6 +201,7 @@ pub fn paginate(script: &Script, include_outline: bool) -> Pagination {
                 let mut head = entry.clone();
                 head.lines = entry.lines.drain(..fit).collect();
                 head.starts = entry.starts.drain(..fit).collect();
+                head.styles = entry.styles.drain(..fit).collect();
                 builder.add(head, 0);
             }
             let more = speech.is_some() && fit > 0;
