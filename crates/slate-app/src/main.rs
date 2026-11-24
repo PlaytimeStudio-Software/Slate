@@ -139,6 +139,8 @@ struct App {
     focus: bool,
     reader: speech::Reader,
     sprint: Option<(f64, usize, u32)>,
+    logo: egui::TextureHandle,
+    splash: Option<(egui::TextureHandle, Option<f64>)>,
     sprint_minutes: u32,
     mode: story::Mode,
     split: bool,
@@ -228,6 +230,16 @@ fn pick(ui: &mut egui::Ui, chosen: &mut Option<Action>, items: &[(Icon, &str, Ac
     }
 }
 
+fn texture(context: &egui::Context, name: &str, png: &[u8]) -> egui::TextureHandle {
+    let image = eframe::icon_data::from_png_bytes(png).expect("bundled images are valid PNG files");
+    let pixels = egui::ColorImage::from_rgba_unmultiplied([image.width as usize, image.height as usize], &image.rgba);
+    context.load_texture(name, pixels, egui::TextureOptions::LINEAR)
+}
+
+const SPLASH: Vec2 = Vec2::new(800.0, 500.0);
+const SPLASH_SHORTEST: f64 = 1.8;
+const SPLASH_LONGEST: f64 = 6.0;
+
 fn clock(seconds: f64) -> String {
     let seconds = seconds.max(0.0) as u64;
     format!("{}:{:02}", seconds / 60, seconds % 60)
@@ -285,6 +297,8 @@ impl App {
             focus: false,
             reader: speech::Reader::default(),
             sprint: None,
+            logo: texture(&context.egui_ctx, "logo", include_bytes!("../assets/logo-256.png")),
+            splash: Some((texture(&context.egui_ctx, "splash", include_bytes!("../assets/splash.png")), None)),
             sprint_minutes: 15,
             mode: story::Mode::Script,
             split: false,
@@ -428,10 +442,7 @@ impl App {
     fn top(&mut self, ui: &mut egui::Ui) {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            let (mark, _) = ui.allocate_exact_size(Vec2::splat(26.0), egui::Sense::hover());
-            ui.painter().rect_filled(mark, 7.0, rgb(0x3c3f44));
-            let slant = [(0.36, 0.34), (0.76, 0.34), (0.64, 0.66), (0.24, 0.66)].map(|(x, y)| mark.min + Vec2::new(x, y) * mark.size());
-            ui.painter().add(egui::Shape::convex_polygon(slant.to_vec(), Color32::WHITE, Stroke::NONE));
+            ui.add(egui::Image::new((self.logo.id(), Vec2::splat(28.0))));
             ui.add_space(4.0);
             if icons::small(ui, Icon::Undo, "Undo", false, self.editor.can_undo()).clicked() {
                 self.editor.undo();
@@ -871,9 +882,17 @@ impl App {
         match &self.modal {
             Modal::None => {}
             Modal::Welcome => {
+                let logo = self.logo.id();
                 window("Welcome to Slate").show(ui.ctx(), |ui| {
                     ui.set_width(460.0);
-                    ui.weak("Screenwriting studio");
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Image::new((logo, Vec2::splat(64.0))));
+                        ui.vertical(|ui| {
+                            ui.add_space(8.0);
+                            ui.label(RichText::new("Slate").size(24.0).strong());
+                            ui.weak("Screenwriting, planning and production");
+                        });
+                    });
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         if ui.button("New screenplay").clicked() {
@@ -1627,6 +1646,37 @@ impl App {
         }
     }
 
+    fn splash_screen(&mut self, ui: &mut egui::Ui) {
+        let now = ui.input(|input| input.time);
+        let Some((image, started)) = &mut self.splash else { return };
+        let started = *started.get_or_insert(now);
+        let elapsed = now - started;
+        let ready = spelling::Speller::ready();
+        let rect = ui.max_rect();
+        let painter = ui.painter();
+        painter.image(image.id(), rect, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::Pos2::new(1.0, 1.0)), Color32::WHITE);
+        let bar = egui::Rect::from_min_size(rect.left_bottom() + Vec2::new(rect.width() * 0.445, -54.0), Vec2::new(rect.width() * 0.33, 3.0));
+        painter.rect_filled(bar, 2.0, Color32::from_white_alpha(28));
+        let progress = ((elapsed / SPLASH_SHORTEST).min(1.0) * if ready { 1.0 } else { 0.85 }) as f32;
+        painter.rect_filled(egui::Rect::from_min_size(bar.min, Vec2::new(bar.width() * progress, bar.height())), 2.0, rgb(0x4fb6ff));
+        let small = egui::FontId::proportional(12.0);
+        let status = if ready { "Ready" } else { "Loading the dictionary..." };
+        painter.text(bar.left_bottom() + Vec2::new(0.0, 10.0), egui::Align2::LEFT_TOP, status, small.clone(), Color32::from_gray(150));
+        painter.text(bar.right_bottom() + Vec2::new(0.0, 10.0), egui::Align2::RIGHT_TOP, format!("Version {}", env!("CARGO_PKG_VERSION")), small, Color32::from_gray(150));
+        ui.ctx().request_repaint();
+        if (elapsed >= SPLASH_SHORTEST && ready) || elapsed >= SPLASH_LONGEST {
+            self.splash = None;
+            let monitor = ui.input(|input| input.viewport().monitor_size).unwrap_or(Vec2::new(1440.0, 900.0));
+            let size = Vec2::new(1440.0, 900.0).min(monitor * 0.92);
+            let context = ui.ctx();
+            context.send_viewport_cmd(egui::ViewportCommand::Decorations(true));
+            context.send_viewport_cmd(egui::ViewportCommand::Resizable(true));
+            context.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(Vec2::new(800.0, 600.0)));
+            context.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+            context.send_viewport_cmd(egui::ViewportCommand::OuterPosition(((monitor - size) * 0.5).max(Vec2::ZERO).to_pos2()));
+        }
+    }
+
     fn find_window(&mut self, ui: &mut egui::Ui) {
         if !self.finding {
             return;
@@ -1706,6 +1756,10 @@ impl App {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        if self.splash.is_some() {
+            self.splash_screen(ui);
+            return;
+        }
         if self.dark_applied != Some(self.settings.dark) {
             ui.ctx().set_visuals(visuals(self.settings.dark));
             self.dark_applied = Some(self.settings.dark);
@@ -1794,10 +1848,13 @@ fn main() -> eframe::Result {
     let argument = std::env::args_os().nth(1).map(PathBuf::from);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1440.0, 900.0])
-            .with_min_inner_size([800.0, 600.0])
+            .with_inner_size(SPLASH)
+            .with_decorations(false)
+            .with_resizable(false)
             .with_app_id("slate")
-            .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../../../build/icon.png")).expect("the bundled icon is a valid PNG")),
+            .with_title("Slate")
+            .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../assets/logo-256.png")).expect("the bundled icon is a valid PNG")),
+        centered: true,
         ..Default::default()
     };
     eframe::run_native("Slate", options, Box::new(move |context| Ok(Box::new(App::new(context, argument)))))
