@@ -213,14 +213,16 @@ Section "Install"
   SetOutPath "$INSTDIR"
   File "/oname=Slate.exe" "${EXE}"
   File "license.txt"
-  File "icon.ico"
+  Delete "$INSTDIR\icon.ico"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
-  CreateShortcut "$SMPROGRAMS\${PRODUCT}.lnk" "$INSTDIR\Slate.exe" "" "$INSTDIR\icon.ico"
-  CreateShortcut "$DESKTOP\${PRODUCT}.lnk" "$INSTDIR\Slate.exe" "" "$INSTDIR\icon.ico"
+  Delete "$SMPROGRAMS\${PRODUCT}.lnk"
+  Delete "$DESKTOP\${PRODUCT}.lnk"
+  CreateShortcut "$SMPROGRAMS\${PRODUCT}.lnk" "$INSTDIR\Slate.exe" "" "$INSTDIR\Slate.exe" 0
+  CreateShortcut "$DESKTOP\${PRODUCT}.lnk" "$INSTDIR\Slate.exe" "" "$INSTDIR\Slate.exe" 0
   WriteRegStr SHCTX "${UNINSTALL_KEY}" "DisplayName" "${PRODUCT}"
   WriteRegStr SHCTX "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr SHCTX "${UNINSTALL_KEY}" "Publisher" "Playtime Studio"
-  WriteRegStr SHCTX "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\icon.ico"
+  WriteRegStr SHCTX "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\Slate.exe,0"
   WriteRegStr SHCTX "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr SHCTX "${UNINSTALL_KEY}" "UninstallString" "$\"$INSTDIR\Uninstall.exe$\""
   WriteRegStr SHCTX "${UNINSTALL_KEY}" "QuietUninstallString" "$\"$INSTDIR\Uninstall.exe$\" /S"
@@ -233,6 +235,11 @@ Section "Install"
   WriteRegStr SHCTX "Software\Classes\.fdx\OpenWithProgids" "Slate.Script" ""
   WriteRegStr SHCTX "Software\Classes\.fountain\OpenWithProgids" "Slate.Script" ""
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+  ; Windows keeps showing a cached picture for a shortcut it has seen before; this refreshes that cache.
+  ${If} ${FileExists} "$SYSDIR\ie4uinit.exe"
+    nsExec::Exec '"$SYSDIR\ie4uinit.exe" -show'
+    Pop $0
+  ${EndIf}
 SectionEnd
 
 Function un.onInit
