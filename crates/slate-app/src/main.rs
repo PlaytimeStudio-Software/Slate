@@ -3,6 +3,7 @@
 mod editor;
 mod files;
 mod icons;
+mod suggest;
 mod view;
 
 use editor::{Editor, Emphasis, Pos};
@@ -17,10 +18,11 @@ use std::sync::Arc;
 use view::{PageView, Palette};
 
 const TABS: [&str; 6] = ["Home", "File", "Edit", "View", "Format", "Help"];
-const SHORTCUTS: [(&str, &str); 14] = [
-    ("Tab", "Move to the element that usually comes next"),
+const SHORTCUTS: [(&str, &str); 15] = [
+    ("Tab", "Move to the element that usually comes next, or accept a suggestion"),
     ("Shift + Tab", "Step back through the elements"),
-    ("Enter", "Start the next paragraph"),
+    ("Enter", "Start the next paragraph; on an empty line, choose an element"),
+    ("Up, Down, Esc", "Move through or close suggestions"),
     ("Shift + Enter", "Break the line inside a paragraph"),
     ("Ctrl or Cmd + 1 to 9", "Scene Heading, Action, Character, Parenthetical, Dialogue, Transition, Shot, General, Outline Action"),
     ("Ctrl or Cmd + B, I, U", "Bold, italic, underline"),
@@ -71,6 +73,7 @@ enum Modal {
     Shortcuts,
     About,
     TitlePage,
+    Typing,
     Discard(Pending),
 }
 
@@ -499,6 +502,7 @@ impl App {
                     });
                 });
                 group(ui, "Dialogue", |ui| pick(ui, &mut chosen, &[(Icon::Dual, "Dual dialogue", Action::Dual, false, true)]));
+                group(ui, "Typing", |ui| pick(ui, &mut chosen, &[(Icon::Options, "Typing options", Action::Show(Modal::Typing), false, true)]));
             }
             _ => {
                 group(ui, "Slate", |ui| pick(ui, &mut chosen, &[
@@ -665,6 +669,25 @@ impl App {
                     }
                 });
             }
+            Modal::Typing => {
+                let mut contd = self.editor.script.options.auto_contd;
+                window("Typing options").show(ui.ctx(), |ui| {
+                    ui.set_width(420.0);
+                    ui.checkbox(&mut contd, "Add (CONT'D) when a character speaks again in the same scene");
+                    ui.weak("Saved with this script.");
+                    ui.add_space(6.0);
+                    ui.checkbox(&mut self.settings.parentheses, "Add brackets to a new parenthetical");
+                    ui.checkbox(&mut self.settings.smart_quotes, "Turn straight quotes into curly quotes");
+                    ui.checkbox(&mut self.settings.smart_dashes, "Turn two hyphens into a dash");
+                    ui.add_space(6.0);
+                    if ui.button("Close").clicked() {
+                        next = Some((Modal::None, None));
+                    }
+                });
+                if contd != self.editor.script.options.auto_contd {
+                    self.editor.edit_script(|script| script.options.auto_contd = contd);
+                }
+            }
             Modal::TitlePage => {
                 let mut page = self.editor.script.title_page.clone().unwrap_or_default();
                 let before = page.clone();
@@ -741,6 +764,9 @@ impl eframe::App for App {
                 self.message = None;
             }
         }
+        self.editor.parentheses = self.settings.parentheses;
+        self.editor.smart_quotes = self.settings.smart_quotes;
+        self.editor.smart_dashes = self.settings.smart_dashes;
         self.pages.layout.refresh(&self.editor);
         egui::Panel::top("top").show(ui, |ui| self.top(ui));
         egui::Panel::bottom("status").show(ui, |ui| self.status(ui));

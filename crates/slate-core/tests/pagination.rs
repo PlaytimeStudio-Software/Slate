@@ -64,6 +64,9 @@ fn a_character_who_speaks_again_in_the_same_scene_is_marked_continued() {
     ]);
     assert_eq!([1, 4, 6, 9].map(|index| auto_contd(&script, index)), [false, true, false, false]);
     assert!(plain_text(&script).contains("TOM (CONT'D)\n          Two."));
+    let mut off = script.clone();
+    off.options.auto_contd = false;
+    assert!(!auto_contd(&off, 4));
 }
 
 #[test]

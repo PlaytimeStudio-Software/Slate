@@ -42,11 +42,14 @@ pub struct Settings {
     pub welcome: bool,
     pub zoom: f32,
     pub recent: Vec<PathBuf>,
+    pub parentheses: bool,
+    pub smart_quotes: bool,
+    pub smart_dashes: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { dark: false, navigator: true, notes: true, welcome: true, zoom: 1.0, recent: Vec::new() }
+        Self { dark: false, navigator: true, notes: true, welcome: true, zoom: 1.0, recent: Vec::new(), parentheses: true, smart_quotes: false, smart_dashes: false }
     }
 }
 

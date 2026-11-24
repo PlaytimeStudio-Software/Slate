@@ -1,4 +1,6 @@
 use crate::editor::{Editor, Pos};
+use crate::suggest::candidates;
+use slate_core::model::KINDS;
 use eframe::egui::{self, Align2, Color32, FontFamily, FontId, Key, Pos2, Rect, Sense, Stroke, Vec2};
 use slate_core::model::Style;
 use slate_core::paginate::{column, paginate, Pagination};
@@ -119,6 +121,19 @@ pub struct PageView {
     pub width: f32,
     goal: Option<usize>,
     id: Option<egui::Id>,
+    popup: Option<Popup>,
+}
+
+enum Choice {
+    Suggest { from: usize, suffix: &'static str, complete: bool },
+    Picker,
+}
+
+struct Popup {
+    items: Vec<String>,
+    selected: usize,
+    choice: Choice,
+    at: Pos,
 }
 
 fn family(style: &Style) -> FontFamily {
@@ -143,11 +158,92 @@ impl PageView {
         ui.memory(|memory| memory.focused().is_some_and(|id| Some(id) == self.id))
     }
 
+    fn suggest(&mut self, editor: &Editor) {
+        self.popup = None;
+        if editor.selection().is_some() {
+            return;
+        }
+        let found = candidates(&editor.script, editor.caret.block, editor.caret.offset);
+        self.popup = found.map(|found| Popup {
+            items: found.items,
+            selected: 0,
+            choice: Choice::Suggest { from: found.from, suffix: found.suffix, complete: found.complete },
+            at: editor.caret,
+        });
+    }
+
+    fn pick_element(&mut self, editor: &Editor) {
+        let items: Vec<String> = KINDS.iter().map(|kind| kind.to_string()).collect();
+        let selected = items.iter().position(|kind| *kind == editor.block().kind).unwrap_or(0);
+        self.popup = Some(Popup { items, selected, choice: Choice::Picker, at: editor.caret });
+    }
+
+    fn accept(&mut self, editor: &mut Editor) -> bool {
+        let Some(popup) = self.popup.take() else { return false };
+        let item = &popup.items[popup.selected];
+        match popup.choice {
+            Choice::Picker => {
+                editor.set_kind(item);
+                false
+            }
+            Choice::Suggest { from, suffix, complete } => {
+                editor.complete(from, &format!("{item}{suffix}"));
+                if !complete {
+                    self.suggest(editor);
+                }
+                complete
+            }
+        }
+    }
+
+    fn popup_key(&mut self, editor: &mut Editor, key: Key, shift: bool) -> bool {
+        let Some(popup) = &mut self.popup else { return false };
+        let count = popup.items.len();
+        match key {
+            Key::ArrowDown => popup.selected = (popup.selected + 1) % count,
+            Key::ArrowUp => popup.selected = (popup.selected + count - 1) % count,
+            Key::Escape => self.popup = None,
+            Key::Tab | Key::Enter if !shift => {
+                // Enter on a finished cue, time of day or transition also moves on to the next paragraph.
+                if self.accept(editor) && key == Key::Enter {
+                    editor.enter();
+                }
+            }
+            // Letter keys arrive again as text, which the picker uses to choose an element.
+            _ => {
+                if matches!(popup.choice, Choice::Picker) && key.name().chars().count() != 1 {
+                    self.popup = None;
+                }
+                return false;
+            }
+        }
+        true
+    }
+
     fn keys(&mut self, ui: &egui::Ui, editor: &mut Editor) {
         let events = ui.input(|input| input.events.clone());
         for event in events {
+            if self.popup.as_ref().is_some_and(|popup| popup.at != editor.caret) {
+                self.popup = None;
+            }
             match event {
-                egui::Event::Text(text) => editor.insert(&text),
+                egui::Event::Text(text) if matches!(self.popup, Some(Popup { choice: Choice::Picker, .. })) => {
+                    let popup = self.popup.as_mut().unwrap();
+                    let letter = text.to_lowercase();
+                    match popup.items.iter().position(|item| item.to_lowercase().starts_with(&letter)) {
+                        Some(found) => {
+                            popup.selected = found;
+                            self.accept(editor);
+                            self.reveal = true;
+                            continue;
+                        }
+                        None => self.popup = None,
+                    }
+                }
+                egui::Event::Text(text) => {
+                    editor.insert(&text);
+                    self.suggest(editor);
+                }
                 egui::Event::Paste(text) => editor.insert(&text),
                 egui::Event::Copy => ui.ctx().copy_text(editor.selected_text()),
                 egui::Event::Cut => {
@@ -155,13 +251,24 @@ impl PageView {
                     editor.erase(false);
                 }
                 egui::Event::Key { key, pressed: true, modifiers, .. } => {
+                    if self.popup_key(editor, key, modifiers.shift) {
+                        self.reveal = true;
+                        continue;
+                    }
+                    if key.name().chars().count() == 1 && !modifiers.command {
+                        continue;
+                    }
+                    self.popup = None;
                     let keep_goal = matches!(key, Key::ArrowUp | Key::ArrowDown);
                     match key {
                         Key::Enter if modifiers.shift => editor.line_break(),
+                        Key::Enter if editor.is_blank() && editor.selection().is_none() => self.pick_element(editor),
                         Key::Enter => editor.enter(),
                         Key::Tab => editor.tab(modifiers.shift),
-                        Key::Backspace => editor.erase(false),
-                        Key::Delete => editor.erase(true),
+                        Key::Backspace | Key::Delete => {
+                            editor.erase(key == Key::Delete);
+                            self.suggest(editor);
+                        }
                         Key::ArrowLeft => editor.move_horizontal(false, modifiers.shift),
                         Key::ArrowRight => editor.move_horizontal(true, modifiers.shift),
                         Key::ArrowUp | Key::ArrowDown => {
@@ -225,6 +332,9 @@ impl PageView {
                     self.goal = None;
                 }
             }
+            if !response.has_focus() {
+                self.popup = None;
+            }
             if response.has_focus() {
                 ui.memory_mut(|memory| memory.set_focus_lock_filter(id, egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: false }));
                 self.keys(ui, editor);
@@ -286,6 +396,31 @@ impl PageView {
                 if self.reveal {
                     ui.scroll_to_rect(caret.expand2(Vec2::new(cell.x * 4.0, cell.y * 3.0)), None);
                     self.reveal = false;
+                }
+                if self.popup.as_ref().is_some_and(|popup| popup.at != editor.caret) {
+                    self.popup = None;
+                }
+                if let Some(popup) = &self.popup {
+                    let mut clicked = None;
+                    egui::Area::new(id.with("popup")).fixed_pos(caret.left_bottom() + Vec2::new(0.0, 4.0)).order(egui::Order::Foreground).show(ui.ctx(), |ui| {
+                        egui::Frame::popup(ui.style()).show(ui, |ui| {
+                            ui.set_min_width(190.0);
+                            ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
+                                for (index, item) in popup.items.iter().enumerate() {
+                                    let hint = if matches!(popup.choice, Choice::Picker) { format!("Ctrl {}", index + 1) } else { String::new() };
+                                    if ui.add(egui::Button::selectable(index == popup.selected, item.as_str()).shortcut_text(hint)).clicked() {
+                                        clicked = Some(index);
+                                    }
+                                }
+                            });
+                        });
+                    });
+                    if let Some(index) = clicked {
+                        self.popup.as_mut().unwrap().selected = index;
+                        self.accept(editor);
+                        self.focus = true;
+                        ui.ctx().request_repaint();
+                    }
                 }
             }
         });

@@ -110,7 +110,7 @@ pub fn has_contd(text: &str) -> bool {
 pub fn auto_contd(script: &Script, index: usize) -> bool {
     let block = &script.blocks[index];
     let name = speaker(&block.text);
-    if block.kind != CHARACTER || block.dual || name.is_empty() || has_contd(&block.text) {
+    if !script.options.auto_contd || block.kind != CHARACTER || block.dual || name.is_empty() || has_contd(&block.text) {
         return false;
     }
     for previous in script.blocks[..index].iter().rev() {

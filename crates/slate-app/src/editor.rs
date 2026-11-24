@@ -25,6 +25,9 @@ pub struct Editor {
     pub caret: Pos,
     pub anchor: Option<Pos>,
     pub revision: u64,
+    pub smart_quotes: bool,
+    pub smart_dashes: bool,
+    pub parentheses: bool,
     undo: Vec<(Script, Pos)>,
     redo: Vec<(Script, Pos)>,
     run: Option<Run>,
@@ -83,7 +86,7 @@ impl Editor {
         if script.blocks.is_empty() {
             script.blocks.push(Block::new(SCENE_HEADING, ""));
         }
-        Self { script, caret: Pos::default(), anchor: None, revision: 0, undo: Vec::new(), redo: Vec::new(), run: None }
+        Self { script, caret: Pos::default(), anchor: None, revision: 0, smart_quotes: false, smart_dashes: false, parentheses: true, undo: Vec::new(), redo: Vec::new(), run: None }
     }
 
     pub fn block(&self) -> &Block {
@@ -94,7 +97,7 @@ impl Editor {
         &mut self.script.blocks[self.caret.block]
     }
 
-    fn is_blank(&self) -> bool {
+    pub fn is_blank(&self) -> bool {
         let block = self.block();
         block.text.trim().is_empty() || (block.kind == PARENTHETICAL && block.text == "()")
     }
@@ -221,6 +224,21 @@ impl Editor {
         let pasted = text.contains('\n') || self.selection().is_some();
         self.checkpoint(if pasted { None } else { Some(Run::Typing(self.caret.block)) });
         self.remove_selection();
+        let previous = self.caret.offset.checked_sub(1).and_then(|at| self.block().text.chars().nth(at));
+        let opening = previous.is_none_or(|character| character.is_whitespace() || "([{—-".contains(character));
+        let text = match text.as_str() {
+            "\"" if self.smart_quotes => if opening { "“" } else { "”" }.to_string(),
+            "'" if self.smart_quotes => if opening { "‘" } else { "’" }.to_string(),
+            "-" if self.smart_dashes && previous == Some('-') => {
+                self.caret.offset -= 1;
+                let offset = self.caret.offset;
+                let block = self.block_mut();
+                let at = byte_at(&block.text, offset);
+                block.text.remove(at);
+                "—".to_string()
+            }
+            _ => text,
+        };
         let mut parts = text.split('\n');
         let first = parts.next().unwrap_or_default();
         let first = if self.block().is_capitalized() { first.to_uppercase() } else { first.to_string() };
@@ -274,13 +292,14 @@ impl Editor {
             return;
         }
         self.checkpoint(None);
+        let parentheses = self.parentheses;
         let block = self.block_mut();
         let was_empty = block.text.is_empty();
         if block.text == "()" {
             block.text.clear();
         }
         block.kind = kind.to_string();
-        if kind == PARENTHETICAL && was_empty {
+        if kind == PARENTHETICAL && was_empty && parentheses {
             block.text = "()".to_string();
         } else if block.is_capitalized() {
             block.text = block.text.to_uppercase();
@@ -291,7 +310,7 @@ impl Editor {
 
     fn insert_after(&mut self, kind: &str) {
         self.checkpoint(None);
-        let text = if kind == PARENTHETICAL { "()" } else { "" };
+        let text = if kind == PARENTHETICAL && self.parentheses { "()" } else { "" };
         self.script.blocks.insert(self.caret.block + 1, Block::new(kind, text));
         self.caret = Pos { block: self.caret.block + 1, offset: length(text).min(1) };
         self.anchor = None;
@@ -356,6 +375,18 @@ impl Editor {
                 self.set_kind(KINDS[(position + 1) % KINDS.len()]);
             }
         }
+    }
+
+    pub fn complete(&mut self, from: usize, value: &str) {
+        self.checkpoint(None);
+        let block = self.block_mut();
+        let keep: String = block.text.chars().take(from).collect();
+        block.text = keep + value;
+        if block.is_capitalized() {
+            block.text = block.text.to_uppercase();
+        }
+        self.caret.offset = length(&self.block().text);
+        self.anchor = None;
     }
 
     pub fn toggle_emphasis(&mut self, emphasis: Emphasis) {
@@ -487,6 +518,25 @@ mod tests {
         editor.insert("1\n2\n3");
         assert_eq!(kinds(&editor), vec![pair(ACTION, "A1"), pair(ACTION, "2"), pair(ACTION, "3B")]);
         assert_eq!(editor.caret, Pos { block: 2, offset: 1 });
+    }
+
+    #[test]
+    fn smart_quotes_and_dashes_follow_the_text_before_them() {
+        let mut editor = Editor::new(Script { blocks: vec![Block::new(ACTION, "")], ..Script::default() });
+        editor.smart_quotes = true;
+        editor.smart_dashes = true;
+        for typed in ["\"", "H", "i", "\"", " ", "i", "t", "'", "s", "-", "-"] {
+            editor.insert(typed);
+        }
+        assert_eq!(editor.script.blocks[0].text, "“Hi” it’s—");
+    }
+
+    #[test]
+    fn a_suggestion_replaces_the_typed_part() {
+        let mut editor = Editor::new(Script { blocks: vec![Block::new(CHARACTER, "")], ..Script::default() });
+        editor.insert("tom (v");
+        editor.complete(5, "V.O.)");
+        assert_eq!((editor.script.blocks[0].text.as_str(), editor.caret.offset), ("TOM (V.O.)", 10));
     }
 
     #[test]

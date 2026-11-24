@@ -60,10 +60,23 @@ pub struct Beat {
     pub archived: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScriptOptions {
+    pub auto_contd: bool,
+}
+
+impl Default for ScriptOptions {
+    fn default() -> Self {
+        Self { auto_contd: true }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Script {
     pub title: String,
+    pub options: ScriptOptions,
     pub title_page: Option<TitlePage>,
     pub blocks: Vec<Block>,
     pub notes: Vec<String>,

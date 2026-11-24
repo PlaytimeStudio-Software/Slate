@@ -31,10 +31,10 @@ Each phase ends with its features covered by tests in the crate that owns them a
 - Done: icon on the program file (with version details), window and shortcuts; line icons in the ribbon and top row; clipboard buttons on the Home and Edit tabs.
 - Still to do on a real machine: run the Windows setup and program and fix what the first run shows; check on each system that the file dialogs work and that New and Open prompt before discarding unsaved work.
 
-### Phase 2: Typing aids (small)
-- Suggestions while typing, built from the script: character names (the other speaker in an exchange first), extensions (V.O., O.S.), scene intros, locations, times of day, transitions. Tab or Enter accepts.
-- Element picker when Enter is pressed on an empty line.
-- Typing options: automatic (CONT'D), brackets on new parentheticals, curly quotes, dashes from two hyphens.
+### Phase 2: Typing aids (done)
+- Suggestions while typing, built from the script: character names (the other speaker in an exchange first), extensions (V.O., O.S.), scene intros, locations, times of day, transitions. Tab or Enter accepts; Enter on a finished cue, time or transition also moves on.
+- Element picker when Enter is pressed on an empty line; a letter or the arrows choose.
+- Typing options (Format tab): automatic (CONT'D), saved with the script; brackets on new parentheticals, curly quotes and dashes from two hyphens, saved on the computer.
 
 ### Phase 3: Editing depth (medium)
 - Find and replace.
@@ -84,8 +84,8 @@ Each phase ends with its features covered by tests in the crate that owns them a
 
 | Phase | Depends on | Size |
 |---|---|---|
-| 1 Windows check and polish | none | small |
-| 2 Typing aids | none | small |
+| 1 Windows check and polish (icons done) | none | small |
+| 2 Typing aids (done) | none | small |
 | 3 Editing depth | 2 | medium |
 | 4 Files and formats | inline styling from 3 for full Final Draft fidelity | medium |
 | 5 Views and writing modes | none | small to medium |
