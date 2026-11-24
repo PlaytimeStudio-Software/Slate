@@ -2,7 +2,7 @@
 
 ## Context
 
-Slate is a desktop screenplay editor (vanilla JS in an Electron shell, ~3,000 lines) with a Cloudflare Worker / local Node backend for shared sessions. The goal is a tool that does what Final Draft does and produces the same industry-standard pages, in a window arranged the way Final Draft users expect (ribbon, page on a grey field, status bar) but drawn in Slate's own modern style.
+Slate is a desktop screenplay editor (vanilla JS in an Electron shell, ~3,000 lines) that installs and runs with no browser and no server. Source for a hosted collaboration server is kept in `worker/`. The goal is a tool that does what Final Draft does and produces the same industry-standard pages, in a window arranged the way Final Draft users expect (ribbon, page on a grey field, status bar) but drawn in Slate's own modern style.
 
 The code review shows Slate is wide but shallow. Almost every Final Draft feature has an entry in the "All tools" palette (revisions, scene numbers, locked pages, tags, reports, beat board, FDX/Fountain/PDF import, title page, templates, collaboration). What is missing is the core that makes Final Draft feel like Final Draft: a paginated page you type on, exact industry formatting, smart Tab/Enter, SmartType autocomplete, inline text styling, and real file handling. The roadmap fixes the core first, then deepens the features that already exist.
 
@@ -22,6 +22,8 @@ Assumptions (change these and the order changes): ships as an installed desktop 
 | Collaboration | Room codes, polling, three-way merge by block id, chat | `collaboration.js`, `index.js` (worker) |
 
 ## Gaps found in review
+
+This list records the state at the first review. The local web server and GitHub Pages workflow it mentions have since been removed.
 
 1. **Repo layout is broken.** Files were uploaded flat. `package.json`, `build.mjs`, `dev.mjs`, `pages.yml`, and the README all expect `dist/`, `dist/vendor/`, `scripts/`, `worker/`, `drizzle/meta/`, `.github/workflows/`. The file named `download` is the `.gitignore`. `npm start` cannot work as committed.
 2. **No page on screen.** The editor is one endless sheet with a hard-coded "1." Page count, page breaks, and MORE/CONT'D are invisible until print preview. Footer shows words and scenes, not pages.
@@ -106,6 +108,7 @@ The window follows the arrangement screenwriters know from Final Draft, drawn in
 
 ### Phase 8: Collaboration and writing aids
 - Replace polling with WebSocket (Durable Object) sessions; per-paragraph or CRDT merging so same-paragraph edits do not fail; presence and remote cursors.
+- Stand up a hosted server and point the desktop app at it; until then collaboration is unavailable in the app.
 - Host-independent auth for the Worker (replace the `oai-authenticated-user-id` dependency).
 - Spelling with a real dictionary and per-script word list; thesaurus; text-to-speech with per-character voices (extends read aloud).
 - Statistics view: pages per scene, dialogue share per character, interior/exterior and day/night split.
