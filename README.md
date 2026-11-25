@@ -68,4 +68,4 @@ Scripts are saved as `.slate` files. Slate also opens `.fdx`, `.fountain`, and `
 
 The bundled Courier Prime font carries its license in `crates/slate-app/assets/CourierPrime-LICENSE.txt`. The bundled English spelling dictionary (SCOWL, via Hunspell) carries its license in `crates/slate-app/assets/en_US-LICENSE.txt`.
 
-`ROADMAP.md` lists what is planned.
+`ROADMAP.md` lists what is planned. `docs/COLLABORATION.md` is the design for live collaboration.
