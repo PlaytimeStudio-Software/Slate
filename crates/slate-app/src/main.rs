@@ -171,6 +171,7 @@ struct App {
     updater: update::Updater,
     update_hidden: bool,
     help_topic: usize,
+    help_search: String,
     words: ((u64, u64), usize),
     live: Option<live::Session>,
     own_draft: Option<(Editor, Option<PathBuf>, u64)>,
@@ -450,6 +451,7 @@ impl App {
             updater: update::Updater::default(),
             update_hidden: false,
             help_topic: 0,
+            help_search: String::new(),
             words: ((0, 0), 0),
             live: None,
             own_draft: None,
@@ -1319,16 +1321,24 @@ impl App {
             }
             Modal::Help => {
                 let mut topic = self.help_topic;
+                let mut opened = false;
                 if dialog(ui.ctx(), modal_window("Slate Help"), "Slate Help", |ui| {
                     let room = ui.ctx().content_rect().size() - Vec2::new(80.0, 220.0);
                     ui.set_width(820.0_f32.min(room.x));
+                    let search = ui.add(egui::TextEdit::singleline(&mut self.help_search).hint_text("Search the guides...").desired_width(190.0));
+                    if ui.memory(|memory| memory.focused().is_none()) {
+                        search.request_focus();
+                    }
+                    let found = help::search(&self.help_search);
+                    let searching = !self.help_search.trim().is_empty();
                     ui.horizontal_top(|ui| {
                         ui.vertical(|ui| {
                             ui.set_width(190.0);
-                            for (index, guide) in help::GUIDES.iter().enumerate() {
+                            for (index, guide) in help::GUIDES.iter().enumerate().filter(|(index, _)| !searching || found.iter().any(|(guide, _)| guide == index)) {
                                 let button = egui::Button::selectable(topic == index, help::title(guide)).min_size(Vec2::new(190.0, 30.0));
                                 if ui.add(button).clicked() {
                                     topic = index;
+                                    opened = true;
                                 }
                             }
                         });
@@ -1336,6 +1346,22 @@ impl App {
                         ui.vertical(|ui| {
                             egui::ScrollArea::vertical().id_salt(("help", topic)).max_height(480.0_f32.min(room.y)).min_scrolled_height(480.0_f32.min(room.y)).auto_shrink([false, false]).show(ui, |ui| {
                                 ui.spacing_mut().item_spacing.y = 7.0;
+                                if searching {
+                                    if found.is_empty() {
+                                        ui.weak("No guide mentions that.");
+                                    }
+                                    for (index, lines) in &found {
+                                        if ui.link(RichText::new(help::title(help::GUIDES[*index])).size(16.0).strong()).clicked() {
+                                            topic = *index;
+                                            opened = true;
+                                        }
+                                        for line in lines {
+                                            ui.add(egui::Label::new(line.as_str()).wrap());
+                                        }
+                                        ui.add_space(6.0);
+                                    }
+                                    return;
+                                }
                                 ui.label(RichText::new(help::title(help::GUIDES[topic])).size(21.0).strong());
                                 ui.add_space(2.0);
                                 help::show(ui, help::GUIDES[topic]);
@@ -1346,6 +1372,9 @@ impl App {
                     next = Some((Modal::None, None));
                 }
                 self.help_topic = topic;
+                if opened {
+                    self.help_search.clear();
+                }
             }
             Modal::Appearance => {
                 let mut settings = self.settings.clone();
@@ -1356,6 +1385,13 @@ impl App {
                     ui.horizontal(|ui| {
                         for (value, label) in [(Appearance::Light, "Light"), (Appearance::Dark, "Dark"), (Appearance::System, "Match Windows")] {
                             ui.selectable_value(&mut settings.appearance, value, label);
+                        }
+                    });
+                    ui.add_space(6.0);
+                    ui.weak("INTERFACE SIZE");
+                    ui.horizontal(|ui| {
+                        for (size, label) in [(0.9, "90%"), (1.0, "100%"), (1.1, "110%"), (1.25, "125%"), (1.5, "150%")] {
+                            ui.selectable_value(&mut settings.interface_size, size, label);
                         }
                     });
                     ui.add_space(6.0);
@@ -2505,6 +2541,10 @@ impl eframe::App for App {
         if self.splash.is_some() {
             self.splash_screen(ui);
             return;
+        }
+        let size = self.settings.interface_size.clamp(0.75, 2.0);
+        if (ui.ctx().zoom_factor() - size).abs() > 0.001 {
+            ui.ctx().set_zoom_factor(size);
         }
         let dark = self.dark(ui.ctx());
         if self.dark_applied != Some((dark, self.settings.accent)) {
