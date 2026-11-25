@@ -1,6 +1,6 @@
 use slate_core::layout::{auto_contd, Align};
 use slate_core::model::*;
-use slate_core::paginate::{paginate, plain_text, Dual};
+use slate_core::paginate::{paginate, plain_text, Dual, Page};
 use slate_core::{fountain, pdf, Script};
 use std::fs;
 
@@ -215,4 +215,72 @@ fn a_review_pdf_can_include_deleted_text_and_locked_pages_follow_it() {
     let plain = pdf::export_with(&script, &pdf::Options::default());
     let marked = pdf::export_with(&script, &pdf::Options { deleted_text: true, ..pdf::Options::default() });
     assert!(marked.len() > plain.len());
+}
+
+#[test]
+fn laying_out_only_what_changed_gives_the_same_pages_as_starting_over() {
+    use slate_core::paginate::Paginator;
+    let kinds = [SCENE_HEADING, ACTION, CHARACTER, DIALOGUE, PARENTHETICAL, TRANSITION];
+    let texts = ["INT. HOUSE - DAY", "MARA", "BEN", "(quietly)", "She runs.", "A long line of dialogue that goes on and on until it has to wrap across several lines of the page, and then keeps going.", "", "CUT TO:", "x"];
+    let rounds: u64 = std::env::var("SLATE_FUZZ_ROUNDS").ok().and_then(|rounds| rounds.parse().ok()).unwrap_or(30);
+    for round in 0..rounds {
+        let mut seed = 77 + round;
+        let mut roll = |limit: usize| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((seed >> 33) as usize) % limit.max(1)
+        };
+        let mut script = long();
+        script.options.scene_numbers = round % 3 == 0;
+        if round % 4 == 1 {
+            slate_core::production::lock_scenes(&mut script);
+        }
+        if round % 5 == 2 {
+            slate_core::production::lock_pages(&mut script);
+        }
+        let mut paginator = Paginator::default();
+        paginator.update(&script, false);
+        for step in 0..120 {
+            let index = roll(script.blocks.len());
+            match roll(10) {
+                0..=2 => {
+                    let block = &mut script.blocks[index];
+                    let at = roll(block.len() + 1);
+                    block.insert(at, texts[roll(texts.len())], Style::default());
+                }
+                3 => {
+                    let block = &mut script.blocks[index];
+                    let from = roll(block.len() + 1);
+                    block.remove(from, from + roll(40));
+                }
+                4 => script.blocks.insert(index, Block::new(kinds[roll(kinds.len())], texts[roll(texts.len())])),
+                5 if script.blocks.len() > 2 => {
+                    script.blocks.remove(index);
+                }
+                6 => script.blocks[index].kind = kinds[roll(kinds.len())].to_string(),
+                7 => script.blocks[index].dual = !script.blocks[index].dual,
+                8 => script.blocks[index].omitted = !script.blocks[index].omitted,
+                _ => script.blocks[index].page_break = roll(6) == 0,
+            }
+            script.ensure_ids();
+            if roll(25) == 0 {
+                script.options.format = if script.options.format == Format::Screenplay { Format::Multicam } else { Format::Screenplay };
+            }
+            let before = paginator.pagination().clone();
+            let quick = paginator.update(&script, false).clone();
+            // Pages outside the ones reported as redone are the old pages, moved along.
+            if let slate_core::paginate::Redone::Pages { first, old_end, new_end, shift } = paginator.redone() {
+                assert_eq!(quick.pages[..first], before.pages[..first], "round {round} step {step}");
+                let moved: Vec<Page> = before.pages[old_end..].iter().cloned().map(|mut page| {
+                    page.entries.iter_mut().for_each(|entry| entry.index = entry.index.map(|index| index.checked_add_signed(shift).unwrap()));
+                    page
+                }).collect();
+                assert_eq!(quick.pages[new_end..], moved[..], "round {round} step {step}");
+            }
+            let full = paginate(&script, false);
+            if quick != full {
+                let page = (0..quick.pages.len().min(full.pages.len())).find(|page| quick.pages[*page] != full.pages[*page]);
+                panic!("round {round} step {step}: after an edit at paragraph {index}, the pages differ from a full layout, first at page {page:?}");
+            }
+        }
+    }
 }

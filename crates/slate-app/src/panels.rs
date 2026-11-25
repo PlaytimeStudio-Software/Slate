@@ -17,7 +17,7 @@ impl App {
         let current = scenes.iter().rev().find(|scene| scene.index <= self.editor.caret.block).map(|scene| scene.index);
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             for scene in scenes.iter().filter(|scene| scene.title.contains(&filter)) {
-                let length = eighths(scene_eighths(&self.pages.layout.pagination, scene));
+                let length = eighths(scene_eighths(self.pages.layout.pagination(), scene));
                 let number = labels[scene.index].clone().unwrap_or_else(|| format!("{:02}", scene.number));
                 let state = if self.editor.script.blocks[scene.index].omitted { "Omitted".to_string() } else { format!("Scene {} · {length}", scene.number) };
                 let label = format!("{number}  {}\n      {state}", scene.title);
@@ -128,7 +128,7 @@ impl App {
             let scenes = script.scenes();
             let scene = scenes.iter().rev().find(|scene| scene.index <= self.editor.caret.block);
             ui.weak(scene.map_or("No scene".to_string(), |scene| format!("Scene {} · {}", scene.number, scene.title)));
-            ui.weak(format!("Page {} of {}", self.pages.layout.page_of(self.editor.caret.block), self.pages.layout.pagination.pages.len()));
+            ui.weak(format!("Page {} of {}", self.pages.layout.page_of(self.editor.caret.block), self.pages.layout.pagination().pages.len()));
             let key = (self.editor.serial, self.editor.revision);
             if self.words.0 != key {
                 self.words = (key, script.word_count());

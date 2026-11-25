@@ -131,19 +131,14 @@ pub fn has_contd(text: &str) -> bool {
 
 pub fn auto_contd(script: &Script, index: usize) -> bool {
     let block = &script.blocks[index];
+    let previous = script.blocks[..index].iter().rev().take_while(|previous| previous.kind != SCENE_HEADING).find(|previous| previous.kind == CHARACTER).map(|previous| speaker(&previous.text));
+    auto_contd_after(script, block, previous.as_deref())
+}
+
+/// Whether cue `block` gets (CONT'D), given the speaker of the cue before it in the same scene.
+pub fn auto_contd_after(script: &Script, block: &Block, previous: Option<&str>) -> bool {
     let name = speaker(&block.text);
-    if !script.options.auto_contd || block.kind != CHARACTER || block.dual || name.is_empty() || has_contd(&block.text) {
-        return false;
-    }
-    for previous in script.blocks[..index].iter().rev() {
-        if previous.kind == SCENE_HEADING {
-            return false;
-        }
-        if previous.kind == CHARACTER {
-            return speaker(&previous.text) == name;
-        }
-    }
-    false
+    script.options.auto_contd && block.kind == CHARACTER && !block.dual && !name.is_empty() && !has_contd(&block.text) && previous == Some(name.as_str())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

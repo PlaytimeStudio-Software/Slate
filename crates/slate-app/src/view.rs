@@ -6,7 +6,7 @@ use slate_core::layout::speaker;
 use slate_core::model::KINDS;
 use eframe::egui::{self, Align2, Color32, FontFamily, FontId, Key, Pos2, Rect, Sense, Stroke, Vec2};
 use slate_core::model::Style;
-use slate_core::paginate::{column, paginate, Pagination};
+use slate_core::paginate::{column, Pagination, Paginator, Redone};
 
 const PAGE_INCHES: Vec2 = Vec2::new(8.5, 11.0);
 const LEFT_MARGIN: f32 = 1.5;
@@ -14,6 +14,7 @@ const TOP_MARGIN: f32 = 1.0;
 const GAP: f32 = 22.0;
 const PAGE_STEP: usize = 40;
 
+#[derive(Debug, PartialEq)]
 pub struct Line {
     pub page: usize,
     pub row: usize,
@@ -32,10 +33,57 @@ pub struct Line {
 #[derive(Default)]
 pub struct Layout {
     key: Option<(u64, u64, bool)>,
-    pub pagination: Pagination,
-    screen: Option<Pagination>,
+    paged: Paginator,
+    /// The pages as shown with deleted text, when there is any to show.
+    screen: Option<Paginator>,
     pub lines: Vec<Line>,
+    /// Where each page's lines begin in `lines`, with one more entry for the end.
+    page_starts: Vec<usize>,
+    /// Whether `lines` were made without deleted text, so they can be patched page by page.
+    plain_lines: bool,
     pub show_deleted: bool,
+}
+
+/// The lines of one laid-out page, each knowing which characters of which paragraph it shows.
+fn page_lines(script: &slate_core::Script, page: usize, contents: &slate_core::paginate::Page, sources: Option<&[slate_core::production::Source]>) -> Vec<Line> {
+    let mut lines = Vec::new();
+    for entry in &contents.entries {
+        for (offset, text) in entry.lines.iter().enumerate() {
+            let first = entry.starts[offset];
+            let count = text.chars().count();
+            let (block, offsets, deleted, start, end) = match (entry.index, sources) {
+                (Some(index), Some(sources)) => {
+                    let source = &sources[index];
+                    let length = source.block.map_or(0, |block| script.blocks[block].len());
+                    let at = |position: usize| source.characters.get(position).copied().unwrap_or((length, None));
+                    let cells: Vec<(usize, Option<u8>)> = (first..first + count).map(at).collect();
+                    let start = at(first).0;
+                    let end = cells.iter().rev().find(|(_, deleted)| deleted.is_none()).map_or(start, |(offset, _)| (offset + 1).min(length));
+                    (source.block, cells.iter().map(|cell| cell.0).collect(), cells.iter().map(|cell| cell.1).collect(), start, end)
+                }
+                (index, _) => {
+                    // A line can show more than the paragraph holds, such as the (CONT'D) added to a cue.
+                    let length = index.map_or(0, |index| script.blocks[index].len());
+                    (index, (first..first + count).map(|offset| offset.min(length)).collect(), vec![None; count], first.min(length), (first + count).min(length))
+                }
+            };
+            lines.push(Line {
+                page,
+                row: entry.line - 1 + offset,
+                column: column(entry, text),
+                block,
+                start,
+                text: text.clone(),
+                styles: entry.styles[offset].clone(),
+                number: entry.number.clone().filter(|_| offset == 0),
+                revision: entry.revision(offset),
+                offsets,
+                deleted,
+                end,
+            });
+        }
+    }
+    lines
 }
 
 impl Layout {
@@ -47,53 +95,42 @@ impl Layout {
             return;
         }
         self.key = Some(key);
-        self.pagination = paginate(script, false);
+        self.paged.update(script, false);
         let sources = if marked {
             let (shown, sources) = slate_core::production::with_deletions(script, false);
-            self.screen = Some(paginate(&shown, false));
+            self.screen.get_or_insert_with(Paginator::default).update(&shown, false);
             Some(sources)
         } else {
             self.screen = None;
             None
         };
-        self.lines.clear();
-        for (page, contents) in self.screen.as_ref().unwrap_or(&self.pagination).pages.iter().enumerate() {
-            for entry in &contents.entries {
-                for (offset, text) in entry.lines.iter().enumerate() {
-                    let first = entry.starts[offset];
-                    let count = text.chars().count();
-                    let (block, offsets, deleted, start, end) = match (entry.index, &sources) {
-                        (Some(index), Some(sources)) => {
-                            let source = &sources[index];
-                            let length = source.block.map_or(0, |block| script.blocks[block].len());
-                            let at = |position: usize| source.characters.get(position).copied().unwrap_or((length, None));
-                            let cells: Vec<(usize, Option<u8>)> = (first..first + count).map(at).collect();
-                            let start = at(first).0;
-                            let end = cells.iter().rev().find(|(_, deleted)| deleted.is_none()).map_or(start, |(offset, _)| (offset + 1).min(length));
-                            (source.block, cells.iter().map(|cell| cell.0).collect(), cells.iter().map(|cell| cell.1).collect(), start, end)
-                        }
-                        (index, _) => {
-                            // A line can show more than the paragraph holds, such as the (CONT'D) added to a cue.
-                            let length = index.map_or(0, |index| script.blocks[index].len());
-                            (index, (first..first + count).map(|offset| offset.min(length)).collect(), vec![None; count], first.min(length), (first + count).min(length))
-                        }
-                    };
-                    self.lines.push(Line {
-                        page,
-                        row: entry.line - 1 + offset,
-                        column: column(entry, text),
-                        block,
-                        start,
-                        text: text.clone(),
-                        styles: entry.styles[offset].clone(),
-                        number: entry.number.clone().filter(|_| offset == 0),
-                        revision: entry.revision(offset),
-                        offsets,
-                        deleted,
-                        end,
-                    });
+        let screen = self.screen.as_ref().map_or_else(|| self.paged.pagination(), Paginator::pagination);
+        match (self.paged.redone(), sources.is_none() && self.plain_lines) {
+            // Only some pages changed: their lines are made again, and later lines move along with their paragraphs.
+            (Redone::Pages { first, old_end, new_end, shift }, true) if old_end < self.page_starts.len() => {
+                let fresh: Vec<Line> = (first..new_end).flat_map(|page| page_lines(script, page, &screen.pages[page], None)).collect();
+                let (from, to) = (self.page_starts[first], self.page_starts[old_end]);
+                let pages = new_end as isize - old_end as isize;
+                let added = fresh.len();
+                self.lines.splice(from..to, fresh);
+                for line in &mut self.lines[from + added..] {
+                    line.page = line.page.checked_add_signed(pages).expect("page numbers stay in range");
+                    line.block = line.block.map(|block| block.checked_add_signed(shift).expect("paragraph positions stay in range"));
                 }
             }
+            _ => {
+                self.lines = screen.pages.iter().enumerate().flat_map(|(page, contents)| page_lines(script, page, contents, sources.as_deref())).collect();
+            }
+        }
+        self.plain_lines = sources.is_none();
+        self.page_starts.clear();
+        for (index, line) in self.lines.iter().enumerate() {
+            while self.page_starts.len() <= line.page {
+                self.page_starts.push(index);
+            }
+        }
+        while self.page_starts.len() <= screen.pages.len() {
+            self.page_starts.push(self.lines.len());
         }
     }
 
@@ -102,8 +139,12 @@ impl Layout {
         self.key = None;
     }
 
+    pub fn pagination(&self) -> &Pagination {
+        self.paged.pagination()
+    }
+
     pub fn screen(&self) -> &Pagination {
-        self.screen.as_ref().unwrap_or(&self.pagination)
+        self.screen.as_ref().map_or_else(|| self.paged.pagination(), Paginator::pagination)
     }
 
     fn line_of(&self, position: Pos) -> Option<usize> {
@@ -153,7 +194,7 @@ impl Layout {
     }
 
     pub fn page_of(&self, block: usize) -> &str {
-        self.pagination.page_by_block.get(block).map_or("1", String::as_str)
+        self.paged.pagination().page_by_block.get(block).map_or("1", String::as_str)
     }
 }
 
@@ -795,8 +836,11 @@ mod tests {
                     assert_eq!(block.styles.len(), block.text.chars().count(), "round {round} step {step}");
                     assert!(block.deleted.iter().all(|deletion| deletion.at <= block.len()), "round {round} step {step}");
                 }
-                layout.show_deleted = step % 2 == 0;
+                layout.show_deleted = step % 7 == 0;
                 layout.refresh(&editor);
+                let mut fresh = Layout { show_deleted: layout.show_deleted, ..Layout::default() };
+                fresh.refresh(&editor);
+                assert!(layout.lines == fresh.lines, "round {round} step {step}: the patched lines differ from lines made afresh");
                 let cell = layout.cell(editor.caret).unwrap_or_else(|| panic!("round {round} step {step}: the caret is on no line"));
                 for (index, line) in layout.lines.iter().enumerate().filter(|(_, line)| line.block.is_some()) {
                     assert_eq!((line.offsets.len(), line.deleted.len()), (line.text.chars().count(), line.text.chars().count()));
@@ -812,6 +856,33 @@ mod tests {
     }
 
     #[test]
+    fn lines_patched_page_by_page_match_lines_made_afresh_on_a_long_script() {
+        let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../slate-core/tests/fixtures/long.fountain")).unwrap();
+        let mut editor = Editor::new(slate_core::fountain::parse(&source, "Long"));
+        let mut layout = Layout::default();
+        layout.refresh(&editor);
+        let mut seed = 4242u64;
+        let mut roll = |limit: usize| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((seed >> 33) as usize) % limit.max(1)
+        };
+        for step in 0..400 {
+            let block = roll(editor.script.blocks.len());
+            editor.set_caret(Pos { block, offset: roll(editor.script.blocks[block].len() + 1) }, false);
+            match roll(6) {
+                0 | 1 => editor.insert(["x", "A long run of words that wraps the line. ", "\n"][roll(3)]),
+                2 | 3 => editor.erase(false),
+                4 => editor.enter(),
+                _ => editor.undo(),
+            }
+            layout.refresh(&editor);
+            let mut fresh = Layout::default();
+            fresh.refresh(&editor);
+            assert!(layout.lines == fresh.lines, "step {step}: the patched lines differ from lines made afresh");
+        }
+    }
+
+    #[test]
     fn deleted_text_shows_on_screen_but_not_on_the_printed_pages() {
         let mut block = Block::new(ACTION, "The beam sweeps.");
         block.deleted.push(Deletion { at: 4, text: "quiet ".into(), set: 1 });
@@ -821,7 +892,7 @@ mod tests {
         layout.refresh(&editor);
         let texts: Vec<(&str, Option<usize>)> = layout.lines.iter().map(|line| (line.text.as_str(), line.block)).collect();
         assert_eq!(texts, vec![("The quiet beam sweeps.", Some(0)), ("A gull cries.", None), ("Waves.", Some(1))]);
-        assert_eq!(slate_core::paginate::page_text(&layout.pagination.pages[0]).iter().filter(|line| !line.trim().is_empty()).count(), 2);
+        assert_eq!(slate_core::paginate::page_text(&layout.pagination().pages[0]).iter().filter(|line| !line.trim().is_empty()).count(), 2);
         let column = layout.lines[0].column;
         assert_eq!(layout.cell(Pos { block: 0, offset: 4 }), Some((0, layout.lines[0].row, column + 10)));
         assert_eq!(layout.position_in(0, column + 6), Pos { block: 0, offset: 4 });
