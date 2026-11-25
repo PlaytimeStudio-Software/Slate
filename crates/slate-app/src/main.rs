@@ -1135,8 +1135,7 @@ impl App {
                 ui.weak("Messages to everyone in the session appear here.");
             }
             for line in &session.chat {
-                let (name, color) = session.person(&line.from).map_or(("Someone".to_string(), ui.visuals().weak_text_color()), |person| (person.name.clone(), person_color(person.color)));
-                ui.label(RichText::new(name).color(color).strong().size(12.5));
+                ui.label(RichText::new(&line.name).color(person_color(line.color)).strong().size(12.5));
                 ui.add(egui::Label::new(&line.text).wrap());
                 ui.add_space(4.0);
             }

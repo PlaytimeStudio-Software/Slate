@@ -18,7 +18,8 @@ pub enum Change {
     Remove { ids: Vec<u32> },
     Order { ids: Vec<u32> },
     /// Everything about the script except its paragraphs: title page, options, revision sets, notes, beats and so on.
-    Meta { script: Box<Script> },
+    /// `base` is the sender's previous copy, so two writers' changes to different settings are both kept.
+    Meta { script: Box<Script>, base: Option<Box<Script>> },
 }
 
 fn meta(script: &Script) -> Script {
@@ -33,8 +34,9 @@ fn settings(block: &Block) -> Block {
 pub fn diff(known: &Script, local: &Script) -> Vec<Change> {
     let mut changes = Vec::new();
     let local_meta = meta(local);
-    if meta(known) != local_meta {
-        changes.push(Change::Meta { script: Box::new(local_meta) });
+    let known_meta = meta(known);
+    if known_meta != local_meta {
+        changes.push(Change::Meta { script: Box::new(local_meta), base: Some(Box::new(known_meta)) });
     }
     let before: HashMap<u32, &Block> = known.blocks.iter().map(|block| (block.id, block)).collect();
     let after: HashSet<u32> = local.blocks.iter().map(|block| block.id).collect();
@@ -124,6 +126,108 @@ pub fn moved(old: &str, new: &str, offset: usize) -> usize {
     .min(new.len())
 }
 
+/// Keeps `theirs` where they changed a list item since `base`, and `ours` everywhere else. Items are matched by `key`.
+fn merge_items<T: Clone + PartialEq, K: PartialEq>(base: &[T], ours: &[T], theirs: &[T], key: impl Fn(&T) -> K) -> Vec<T> {
+    let find = |list: &[T], wanted: &K| list.iter().find(|item| key(item) == *wanted).cloned();
+    let mut merged: Vec<T> = Vec::new();
+    for item in ours {
+        let id = key(item);
+        match (find(base, &id), find(theirs, &id)) {
+            // They removed an item we both had.
+            (Some(_), None) => {}
+            (was, Some(now)) if was.as_ref() != Some(&now) => merged.push(now),
+            _ => merged.push(item.clone()),
+        }
+    }
+    for item in theirs {
+        let id = key(item);
+        if find(base, &id).is_none() && find(&merged, &id).is_none() {
+            merged.push(item.clone());
+        }
+    }
+    merged
+}
+
+/// Combines two writers' script settings that both started from `base`: each setting, beat, tag, note,
+/// character color and voice keeps whichever side changed it, and `theirs` where both did.
+pub fn merge_meta(base: &Script, ours: &Script, theirs: &Script) -> Script {
+    let mut result = ours.clone();
+    macro_rules! take {
+        ($($field:ident).+) => {
+            if theirs.$($field).+ != base.$($field).+ {
+                result.$($field).+ = theirs.$($field).+.clone();
+            }
+        };
+    }
+    take!(title);
+    take!(options.auto_contd);
+    take!(options.page);
+    take!(options.format);
+    take!(options.scene_numbers);
+    take!(options.scenes_locked);
+    take!(options.marking);
+    take!(title_page);
+    take!(custom_elements);
+    take!(acts);
+    take!(revisions);
+    take!(locked_pages);
+    take!(removed_end);
+    result.notes = if base.notes.len() == ours.notes.len() && ours.notes.len() == theirs.notes.len() {
+        (0..ours.notes.len()).map(|index| if theirs.notes[index] != base.notes[index] { theirs.notes[index].clone() } else { ours.notes[index].clone() }).collect()
+    } else if theirs.notes != base.notes {
+        theirs.notes.clone()
+    } else {
+        ours.notes.clone()
+    };
+    result.beats = merge_items(&base.beats, &ours.beats, &theirs.beats, |beat| beat.id);
+    result.tags = merge_items(&base.tags, &ours.tags, &theirs.tags, |tag| tag.clone());
+    result.dictionary = merge_items(&base.dictionary, &ours.dictionary, &theirs.dictionary, |word| word.clone());
+    let colors = |script: &Script| script.character_colors.clone().into_iter().collect::<Vec<_>>();
+    result.character_colors = merge_items(&colors(base), &colors(ours), &colors(theirs), |(name, _)| name.clone()).into_iter().collect();
+    let voices = |script: &Script| script.character_voices.clone().into_iter().collect::<Vec<_>>();
+    result.character_voices = merge_items(&voices(base), &voices(ours), &voices(theirs), |(name, _)| name.clone()).into_iter().collect();
+    result
+}
+
+/// Prepares a change from the host for a copy that may hold newer edits of its own: `known` is that copy as the
+/// host last saw it, which becomes the base the change is merged against.
+pub fn rebase(change: Change, known: &Script) -> Change {
+    match change {
+        Change::Paragraph { block, .. } => {
+            let base = known.blocks.iter().find(|known| known.id == block.id).cloned();
+            Change::Paragraph { block, base }
+        }
+        Change::Meta { script, .. } => Change::Meta { script, base: Some(Box::new(meta(known))) },
+        other => other,
+    }
+}
+
+/// Applies a writer's change to the host's copy. Returns it as everyone should apply it, and as a copy that
+/// may hold newer edits of its own (the host's editor) should: merged against what the host held before.
+pub fn apply_rebased(script: &mut Script, change: Change) -> Option<(Change, Change)> {
+    let block_before = match &change {
+        Change::Paragraph { block, .. } => script.blocks.iter().find(|known| known.id == block.id).cloned(),
+        _ => None,
+    };
+    let meta_before = matches!(change, Change::Meta { .. }).then(|| Box::new(meta(script)));
+    let applied = apply(script, change)?;
+    let local = match applied.clone() {
+        Change::Paragraph { block, .. } => Change::Paragraph { block, base: block_before },
+        Change::Meta { script, .. } => Change::Meta { script, base: meta_before },
+        other => other,
+    };
+    Some((applied, local))
+}
+
+/// A change as the host sends it on: final, with nothing left to merge.
+pub fn settled(change: Change) -> Change {
+    match change {
+        Change::Paragraph { block, .. } => Change::Paragraph { block, base: None },
+        Change::Meta { script, .. } => Change::Meta { script, base: None },
+        other => other,
+    }
+}
+
 fn position(script: &Script, id: u32) -> Option<usize> {
     script.blocks.iter().position(|block| block.id == id)
 }
@@ -181,10 +285,14 @@ pub fn apply(script: &mut Script, change: Change) -> Option<Change> {
             reorder(script, &ids);
             Some(Change::Order { ids: script.blocks.iter().map(|block| block.id).collect() })
         }
-        Change::Meta { script: incoming } => {
+        Change::Meta { script: incoming, base } => {
             let blocks = std::mem::take(&mut script.blocks);
-            *script = Script { blocks, ..*incoming.clone() };
-            Some(Change::Meta { script: incoming })
+            let result = match base {
+                Some(base) => merge_meta(&base, script, &incoming),
+                None => *incoming,
+            };
+            *script = Script { blocks, id_range: script.id_range.clone(), ..result.clone() };
+            Some(Change::Meta { script: Box::new(Script { blocks: Vec::new(), ..result }), base: None })
         }
     }
 }
@@ -234,14 +342,7 @@ mod tests {
     /// A writer applies what the host sent, keeping their own unsent edits.
     fn writer_takes(local: &mut Script, known: &mut Script, changes: &[Change]) {
         for change in changes {
-            let base = match change {
-                Change::Paragraph { block, .. } => known.blocks.iter().find(|known| known.id == block.id).cloned(),
-                _ => None,
-            };
-            let for_local = match change {
-                Change::Paragraph { block, .. } => Change::Paragraph { block: block.clone(), base },
-                other => other.clone(),
-            };
+            let for_local = rebase(change.clone(), known);
             apply(known, change.clone());
             apply(local, for_local);
         }
@@ -324,10 +425,44 @@ mod tests {
         let mut changed = start.clone();
         changed.title = "Lighthouse".into();
         let changes = diff(&start, &changed);
-        assert!(matches!(&changes[..], [Change::Meta { script }] if script.blocks.is_empty() && script.title == "Lighthouse"));
+        assert!(matches!(&changes[..], [Change::Meta { script, .. }] if script.blocks.is_empty() && script.title == "Lighthouse"));
         let mut other = start.clone();
         apply(&mut other, changes[0].clone());
         assert_eq!(other, changed);
+    }
+
+    #[test]
+    fn two_writers_changes_to_different_settings_are_both_kept() {
+        use crate::model::Beat;
+        let mut start = script(&[(1, "One.")]);
+        start.notes = vec!["Budget".into(), "Cast".into()];
+        start.beats = vec![Beat { id: 10, title: "Opening".into(), ..Beat::default() }, Beat { id: 11, title: "Midpoint".into(), ..Beat::default() }];
+        let mut host = start.clone();
+        let (mut ana, mut ben) = (start.clone(), start.clone());
+        ana.title = "Lighthouse".into();
+        ana.notes[0] = "Budget: small".into();
+        ana.beats[0].title = "Cold open".into();
+        ana.beats.push(Beat { id: 1_000_001, title: "Ana's beat".into(), ..Beat::default() });
+        ana.character_voices.insert("MARA".into(), "Zira".into());
+        ben.options.scene_numbers = true;
+        ben.notes[1] = "Cast: two".into();
+        ben.beats.remove(1);
+        ben.beats.push(Beat { id: 2_000_001, title: "Ben's beat".into(), ..Beat::default() });
+        ben.character_colors.insert("MARA".into(), [1, 2, 3]);
+        let out_ana = host_takes(&mut host, diff(&start, &ana));
+        let out_ben = host_takes(&mut host, diff(&start, &ben));
+        assert_eq!(host.title, "Lighthouse");
+        assert!(host.options.scene_numbers);
+        assert_eq!(host.notes, vec!["Budget: small", "Cast: two"]);
+        assert_eq!(host.beats.iter().map(|beat| beat.title.as_str()).collect::<Vec<_>>(), vec!["Cold open", "Ana's beat", "Ben's beat"]);
+        assert_eq!((host.character_voices.len(), host.character_colors.len()), (1, 1));
+        let (mut ana_known, mut ben_known) = (ana.clone(), ben.clone());
+        for (local, known) in [(&mut ana, &mut ana_known), (&mut ben, &mut ben_known)] {
+            writer_takes(local, known, &out_ana);
+            writer_takes(local, known, &out_ben);
+        }
+        assert_eq!(ana, host);
+        assert_eq!(ben, host);
     }
 
     #[test]

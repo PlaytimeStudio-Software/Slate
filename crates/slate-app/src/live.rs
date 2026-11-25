@@ -60,8 +60,10 @@ pub enum Message {
     Ended,
 }
 
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Line {
-    pub from: String,
+    pub name: String,
+    pub color: usize,
     pub text: String,
 }
 
@@ -131,7 +133,7 @@ struct Hub {
     next: u64,
     streams: Vec<(String, Sender<String>)>,
     inbox: Vec<(String, Message)>,
-    snapshots: Vec<Sender<(String, u64)>>,
+    snapshots: Vec<Sender<(String, u64, Vec<Line>)>>,
     tries: HashMap<IpAddr, Tries>,
     closed: bool,
     context: egui::Context,
@@ -359,7 +361,7 @@ fn join_route(hub: &Mutex<Hub>, stream: &mut TcpStream, ip: IpAddr, text: &dyn F
         hub.context.request_repaint();
         receiver
     };
-    let Ok((script, at)) = snapshot.recv_timeout(Duration::from_secs(20)) else {
+    let Ok((script, at, chat)) = snapshot.recv_timeout(Duration::from_secs(20)) else {
         return respond(stream, "503 Service Unavailable", &serde_json::json!({ "error": "The host could not share the script. Try again." }));
     };
     let mut hub = lock(hub);
@@ -379,6 +381,7 @@ fn join_route(hub: &Mutex<Hub>, stream: &mut TcpStream, ip: IpAddr, text: &dyn F
         "id_base": id_base,
         "script": serde_json::from_str::<serde_json::Value>(&script).unwrap_or_default(),
         "at": at,
+        "chat": chat,
         "people": hub.people().into_iter().chain(std::iter::once(person.clone())).collect::<Vec<_>>(),
         "view_only": hub.view_only,
     });
@@ -410,7 +413,7 @@ fn events_route(hub: &Mutex<Hub>, mut stream: TcpStream, request: &Request) {
             hub.snapshots.push(asked);
             hub.context.request_repaint();
         }
-        let Ok((script, at)) = answer.recv_timeout(Duration::from_secs(20)) else {
+        let Ok((script, at, _)) = answer.recv_timeout(Duration::from_secs(20)) else {
             return respond(&mut stream, "503 Service Unavailable", &serde_json::json!({ "error": "The host could not share the script." }));
         };
         let _ = sender.send(format!("data: {{\"t\":\"snapshot\",\"script\":{script}}}\n\n"));
@@ -600,6 +603,7 @@ pub struct Session {
     pub presence: HashMap<String, (Spot, Option<Spot>, Instant)>,
     pub chat: Vec<Line>,
     pub status: Option<String>,
+    reconnecting: bool,
     /// The script as this writer last shared it, with any changes the host hasn't confirmed yet.
     known: Script,
     /// For a guest: the host's script as of the last message from it, and the changes sent since.
@@ -649,6 +653,7 @@ impl Session {
             presence: HashMap::new(),
             chat: Vec::new(),
             status: None,
+            reconnecting: false,
             known: editor.script.clone(),
             confirmed: Script::default(),
             pending: VecDeque::new(),
@@ -694,8 +699,9 @@ impl Session {
             me,
             view_only: field("view_only").as_bool().unwrap_or(false),
             presence: HashMap::new(),
-            chat: Vec::new(),
+            chat: serde_json::from_value(field("chat")).unwrap_or_default(),
             status: None,
+            reconnecting: false,
             known: script.clone(),
             confirmed: script.clone(),
             pending: VecDeque::new(),
@@ -741,7 +747,10 @@ impl Session {
 
     fn take(&mut self, message: Message) {
         match message {
-            Message::Chat { from, text } => self.chat.push(Line { from, text }),
+            Message::Chat { from, text } => {
+                let (name, color) = self.person(&from).map_or(("Someone".to_string(), 0), |person| (person.name.clone(), person.color));
+                self.chat.push(Line { name, color, text });
+            }
             Message::Presence { from, caret, anchor } if from != self.me.id => {
                 let moved = self.presence.get(&from).filter(|(was, _, _)| *was == caret).map_or_else(Instant::now, |(_, _, at)| *at);
                 self.presence.insert(from, (caret, anchor, moved));
@@ -770,7 +779,11 @@ impl Session {
             editor.script.id_range = self.ids.clone();
             editor.script.ensure_ids();
             let changes = sync::diff(&self.known, &editor.script);
-            self.known = editor.script.clone();
+            // Bringing the shared copy up to date change by change is much cheaper than copying a long script on every keystroke.
+            for change in &changes {
+                sync::apply(&mut self.known, sync::settled(change.clone()));
+            }
+            debug_assert!(self.known == editor.script);
             changes
         } else {
             Vec::new()
@@ -779,11 +792,7 @@ impl Session {
             Role::Host(host) => {
                 let hub = host.hub.clone();
                 for change in local {
-                    let change = match change {
-                        Change::Paragraph { block, .. } => Change::Paragraph { block, base: None },
-                        other => other,
-                    };
-                    lock(&hub).broadcast(&Message::Change { change, from: self.me.id.clone(), seq: 0 }, true);
+                    lock(&hub).broadcast(&Message::Change { change: sync::settled(change), from: self.me.id.clone(), seq: 0 }, true);
                 }
                 let (inbox, snapshots) = {
                     let mut hub = lock(&hub);
@@ -805,17 +814,9 @@ impl Session {
                 for (from, message) in inbox {
                     match message {
                         Message::Change { change, seq, .. } => {
-                            let base = match &change {
-                                Change::Paragraph { block, .. } => self.known.blocks.iter().find(|known| known.id == block.id).cloned(),
-                                _ => None,
-                            };
-                            match sync::apply(&mut self.known, change) {
-                                Some(applied) => {
-                                    lock(&hub).broadcast(&Message::Change { change: applied.clone(), from: from.clone(), seq }, true);
-                                    let for_editor = match applied {
-                                        Change::Paragraph { block, .. } => Change::Paragraph { block, base },
-                                        other => other,
-                                    };
+                            match sync::apply_rebased(&mut self.known, change) {
+                                Some((applied, for_editor)) => {
+                                    lock(&hub).broadcast(&Message::Change { change: applied, from: from.clone(), seq }, true);
                                     editor.apply_remote(vec![for_editor]);
                                 }
                                 // The sender still has to hear that this change is settled, or it would wait for it forever.
@@ -839,7 +840,7 @@ impl Session {
                     let json = self.known.to_json();
                     let at = lock(&hub).next;
                     for snapshot in snapshots {
-                        let _ = snapshot.send((json.clone(), at));
+                        let _ = snapshot.send((json.clone(), at, self.chat.clone()));
                     }
                 }
             }
@@ -887,11 +888,16 @@ impl Session {
                                 heard = true;
                             }
                         }
-                        Link::Reconnecting => self.status = Some("The connection to the host dropped. Reconnecting...".into()),
-                        Link::Connected => self.status = None,
+                        Link::Reconnecting => self.reconnecting = true,
+                        Link::Connected => self.reconnecting = false,
                         Link::Lost(why) => ended = Some(Event::Ended(why)),
                     }
                 }
+                self.status = self.reconnecting.then(|| match self.pending.len() {
+                    0 => "The connection to the host dropped. Reconnecting...".to_string(),
+                    1 => "The connection to the host dropped. Reconnecting... 1 change of yours is waiting to be sent.".to_string(),
+                    waiting => format!("The connection to the host dropped. Reconnecting... {waiting} changes of yours are waiting to be sent."),
+                });
                 // What the host will hold once it has this writer's unconfirmed changes too.
                 if heard {
                     let mut predicted = self.confirmed.clone();
@@ -1020,7 +1026,11 @@ mod tests {
 
         guests[0].0.say("Cut the gull?");
         run_until(&mut host, &mut host_editor, &mut guests, |_, guests| guests[1].0.chat.len() == 1 && guests[1].0.presence.contains_key("guest-1") && guests[1].0.presence.contains_key("host"));
-        assert_eq!(guests[1].0.chat[0].text, "Cut the gull?");
+        assert_eq!((guests[1].0.chat[0].name.as_str(), guests[1].0.chat[0].text.as_str()), ("Ben", "Cut the gull?"));
+        let (mut dee, _) = join_while_hosting(&context, &mut host, &mut host_editor, &code, "Dee").unwrap();
+        assert_eq!(dee.chat.iter().map(|line| line.text.as_str()).collect::<Vec<_>>(), vec!["Cut the gull?"]);
+        dee.update(&mut Editor::new(host_editor.script.clone()));
+        dee.end();
 
         host.end();
         let started = Instant::now();
@@ -1071,7 +1081,18 @@ mod tests {
         let block = roll(editor.script.blocks.len());
         let offset = roll(editor.script.blocks[block].len() + 1);
         editor.set_caret(Pos { block, offset }, false);
-        match roll(12) {
+        match roll(14) {
+            12 => {
+                let note = format!("note {}", roll(1000));
+                editor.edit_script(|script| if script.notes.len() < 3 { script.notes.push(note) } else { script.notes[0] = note });
+            }
+            13 => {
+                let (name, scenes) = (format!("NAME{}", roll(5)), roll(2) == 0);
+                editor.edit_script(|script| {
+                    script.character_voices.insert(name, "Zira".into());
+                    script.options.scene_numbers = scenes;
+                });
+            }
             0..=4 => editor.insert(["sea ", "x", "Mara. ", "é"][roll(4)]),
             5 | 6 => editor.erase(false),
             7 => editor.erase(true),
