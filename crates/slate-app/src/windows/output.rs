@@ -87,14 +87,14 @@ impl App {
                     ui.weak("0 means all");
                 });
                 ui.end_row();
-                ui.label("Watermark");
-                ui.add(egui::TextEdit::singleline(&mut self.pdf.watermark).desired_width(240.0));
+                let label = ui.label("Watermark");
+                ui.add(egui::TextEdit::singleline(&mut self.pdf.watermark).desired_width(240.0)).labelled_by(label.id);
                 ui.end_row();
-                ui.label("Header");
-                ui.add(egui::TextEdit::singleline(&mut self.pdf.header).desired_width(240.0));
+                let label = ui.label("Header");
+                ui.add(egui::TextEdit::singleline(&mut self.pdf.header).desired_width(240.0)).labelled_by(label.id);
                 ui.end_row();
-                ui.label("Footer");
-                ui.add(egui::TextEdit::singleline(&mut self.pdf.footer).desired_width(240.0));
+                let label = ui.label("Footer");
+                ui.add(egui::TextEdit::singleline(&mut self.pdf.footer).desired_width(240.0)).labelled_by(label.id);
                 ui.end_row();
             });
             ui.checkbox(&mut self.pdf.title_page, "Include the title page");
@@ -155,11 +155,11 @@ impl App {
             egui::Grid::new("title-page").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
                 let fields: [(&str, &mut String); 5] = [("Credit", &mut page.credit), ("Author", &mut page.author), ("Source", &mut page.source), ("Draft date", &mut page.draft_date), ("Contact", &mut page.contact)];
                 for (label, value) in fields {
-                    ui.label(label);
+                    let label_id = ui.label(label).id;
                     if label == "Contact" || label == "Source" {
-                        ui.add(egui::TextEdit::multiline(value).desired_rows(2).desired_width(300.0));
+                        ui.add(egui::TextEdit::multiline(value).desired_rows(2).desired_width(300.0)).labelled_by(label_id);
                     } else {
-                        ui.add(egui::TextEdit::singleline(value).desired_width(300.0));
+                        ui.add(egui::TextEdit::singleline(value).desired_width(300.0)).labelled_by(label_id);
                     }
                     ui.end_row();
                 }

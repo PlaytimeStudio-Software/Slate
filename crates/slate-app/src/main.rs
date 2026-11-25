@@ -31,7 +31,7 @@ use std::sync::Arc;
 use view::{PageView, Palette};
 
 const TABS: [&str; 9] = ["Home", "File", "Edit", "Insert", "View", "Format", "Tools", "Production", "Help"];
-const SYMBOLS: [&str; 30] = ["©", "®", "™", "•", "—", "–", "…", "§", "¶", "†", "‡", "°", "±", "×", "÷", "½", "¼", "¾", "€", "£", "¥", "¢", "“", "”", "‘", "’", "«", "»", "♪", "♥"];
+const SYMBOLS: [&str; 28] = ["©", "®", "™", "•", "—", "–", "…", "§", "¶", "†", "‡", "°", "±", "×", "÷", "½", "¼", "¾", "€", "£", "¥", "¢", "“", "”", "‘", "’", "«", "»"];
 const SHORTCUTS: [(&str, &str); 23] = [
     ("F1", "Slate Help"),
     ("F6", "Move between the page and the rest of the window; then Tab moves through the buttons"),
@@ -212,7 +212,7 @@ fn fonts() -> FontDefinitions {
     ];
     for (name, bytes) in faces {
         fonts.font_data.insert(name.to_string(), Arc::new(FontData::from_static(bytes)));
-        fonts.families.insert(FontFamily::Name(name.into()), vec![name.to_string()]);
+        fonts.families.insert(FontFamily::Name(name.into()), vec![name.to_string(), "Hack".to_string()]);
     }
     fonts
 }

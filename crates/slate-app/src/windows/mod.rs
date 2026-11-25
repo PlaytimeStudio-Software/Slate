@@ -132,8 +132,8 @@ impl App {
         if dialog(ui.ctx(), window, "Find and replace", |ui| {
             ui.set_width(360.0);
             egui::Grid::new("find").num_columns(2).spacing([10.0, 8.0]).show(ui, |ui| {
-                ui.label("Find");
-                let find = ui.add(egui::TextEdit::singleline(&mut self.search.find).desired_width(260.0));
+                let label = ui.label("Find");
+                let find = ui.add(egui::TextEdit::singleline(&mut self.search.find).desired_width(260.0)).labelled_by(label.id);
                 if self.find_focus {
                     find.request_focus();
                     self.find_focus = false;
@@ -144,8 +144,8 @@ impl App {
                     find.request_focus();
                 }
                 ui.end_row();
-                ui.label("Replace");
-                ui.add(egui::TextEdit::singleline(&mut self.search.replace).desired_width(260.0));
+                let label = ui.label("Replace");
+                ui.add(egui::TextEdit::singleline(&mut self.search.replace).desired_width(260.0)).labelled_by(label.id);
                 ui.end_row();
             });
             ui.horizontal(|ui| {

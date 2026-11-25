@@ -123,6 +123,11 @@ Whatever this turns up is fixed before anything else in this plan.
 - Speed: the draft is kept from its own thread a second after a change, the planning views and status bar no longer redo the layout and word count every frame, and live sessions no longer copy the script on every keystroke.
 - Code: `main.rs` is split into the app loop, `windows.rs`, `ribbon.rs` and `panels.rs`; `ui_tests.rs` drives the real window (typing, tabs, buttons, windows); there is an interface size setting, search in Help and a guide to every ribbon button.
 
+### Done since 1.3.0
+
+- Speed: typing lays out only the pages after the change and redraws only the pages that moved, about 1 ms per keystroke on a 200-page script.
+- Code: each window is its own function, in `windows/app.rs`, `windows/writing.rs` and `windows/output.rs`; 19 tests drive the real window, covering every dialog that does not open a file picker.
+
 ### Still open
 
 | Item | Why | Size | Waiting on |
@@ -132,10 +137,7 @@ Whatever this turns up is fixed before anything else in this plan.
 | Final Draft script notes, tags and locked pages | They are dropped on import and export | medium | a sample `.fdx` from Final Draft that contains them |
 | Print straight to a printer | Printing goes through a PDF viewer, an extra step | medium | a Windows PC to build and test it against; it uses the Windows printing system |
 | More spelling dictionaries | English (US) only | small each | a choice of languages; each dictionary adds a few megabytes to the setup |
-| Lay out only the pages after a change | Layout takes about 6 ms per keystroke on a 200-page script and grows with length. Measured again in 1.3.0: the time is spread evenly over the script with no cheap shortcut, so this means reworking pagination to restart from a page boundary | medium | nothing; not urgent at today's speeds |
 | Run the tests on every push | GitHub Actions is unavailable, so the tests run only when a session or a person runs them | small | a machine to run them on |
-| Split `windows.rs` further | It is one 1,250-line function with a branch per window | small | nothing |
-| More window tests | Six today: typing, Help and About, Help search, Appearance, Reject all, Live session. Dialogs such as PDF export, Characters and Reports have none | small each | nothing |
 
 ### Not planned
 

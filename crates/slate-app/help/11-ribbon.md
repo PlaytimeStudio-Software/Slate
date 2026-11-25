@@ -29,7 +29,7 @@
 ## Insert
 
 - **Scene**: a new scene at the end of the script.
-- **Symbol**: characters such as ©, — and ♪.
+- **Symbol**: characters such as ©, — and ½.
 - **Paragraph note**: opens the Notes panel to write a note on the current paragraph.
 
 ## View

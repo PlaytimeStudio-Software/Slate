@@ -2,6 +2,22 @@
 
 All notable changes to Slate are recorded here.
 
+## Unreleased
+
+### Faster
+
+- Typing on a long script lays out only the pages after the change and redraws only the pages that moved: about 1 ms per keystroke on a 200-page script, down from about 4.4 ms.
+
+### Fixed
+
+- Insert > Symbol no longer offers ♪ and ♥, which the script font cannot show and a PDF cannot print. The dagger (‡) now shows on the page instead of a box.
+- Screen readers now read the name of each field in Find and replace, Title page and PDF export.
+
+### Under the hood
+
+- Each window is its own function, in three files, instead of one 1,100-line function.
+- Nineteen tests now drive the real window, up from six. They cover PDF export, Print, Title page, Page setup, Find and replace, Characters, Statistics, Reports, Revision sets, Typing options, Symbols, Custom elements, Versions, and the unsaved-changes prompt.
+
 ## 1.3.0 — 2026-11-25
 
 ### New

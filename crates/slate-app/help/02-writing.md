@@ -31,4 +31,4 @@ Bold (**Ctrl + B**), italic (**Ctrl + I**), underline (**Ctrl + U**), strikethro
 
 ## Custom elements and symbols
 
-**Format > Custom elements** adds your own paragraph types. **Insert > Symbol** inserts characters such as ©, — and ♪.
+**Format > Custom elements** adds your own paragraph types. **Insert > Symbol** inserts characters such as ©, — and ½.
