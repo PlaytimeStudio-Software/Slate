@@ -87,7 +87,7 @@ Each phase ends with its features covered by tests in the crate that owns them a
 
 ### Phase 8: Updates (done)
 - Done: Slate checks a signed `latest.json` on the Huddle server at launch and every three hours, offers Update Now, Later and Skip This Version, checks the download's checksum and runs the setup on Install and Restart. `build/publish-update.cjs` signs and publishes a release.
-- Still to do on a real machine: publish a release after 1.1.0 and update an installed copy from it.
+- Done on a real machine (2026-11-25): 1.2.0 and 1.3.0 published to Huddle from the studio PC, and an installed copy updated itself to 1.3.0 through Check for updates.
 - Slate is for Windows only; macOS and Linux packages and code signing are not planned.
 
 ### Phase 9: Collaboration (large)
@@ -101,7 +101,7 @@ Written after the 1.2.0 code review (2026-11-25) and updated for 1.3.0. Phases 2
 
 ### Step 1: Prove it on Windows (needs a Windows PC; nothing else can stand in for it)
 
-Slate is built and tested on Linux. On Windows it has been installed and started (1.1.0), and 1.2.0 has been published as an update, but none of the checks below has been reported back yet. This is now the most important step.
+Slate is built and tested on Linux. On Windows it has been installed, started and updated itself from Huddle to 1.3.0; the other checks below have not been reported back yet. This is now the most important step.
 
 | Check | What to look for |
 |---|---|
@@ -109,7 +109,7 @@ Slate is built and tested on Linux. On Windows it has been installed and started
 | First run | Splash, Open and Save dialogs, New and Open asking before unsaved work is dropped |
 | Printing | File > Print opens the PDF in the PC's PDF viewer |
 | Read aloud | Voices listed in Tools > Characters; each character read in their voice; no console window flashes |
-| Updates | A 1.1.0 copy offers 1.2.0, downloads it, and Install and Restart finishes with the draft intact |
+| Updates (done) | An installed copy offered 1.3.0, downloaded it, and Install and Restart finished on 1.3.0 |
 | Live session | Two PCs, both on 1.3.0 or later (earlier versions can't join an encrypted session): firewall prompt, join with address and code, typing on both, chat, Guests can only watch, pulling the network cable for a few seconds, Leave |
 | Typing in Chinese or Japanese | Text composed with the Windows input method lands in the page |
 | Error log | Help > Error log folder opens, and `errors.log` records a failed update check |
