@@ -27,6 +27,8 @@ const AWAY: Duration = Duration::from_secs(120);
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
 const PRESENCE_EVERY: Duration = Duration::from_millis(100);
 const FREE_TRIES: u32 = 5;
+const NAME_LENGTH: usize = 40;
+const CHAT_LENGTH: usize = 2000;
 /// How long a co-writer's name stays beside their caret after it moves.
 pub const NAME_SHOWN: Duration = Duration::from_secs(3);
 
@@ -49,6 +51,8 @@ pub struct Spot {
 pub enum Message {
     /// `from` and `seq` let a guest recognize its own changes when the host sends them back.
     Change { change: Change, from: String, seq: u64 },
+    /// The host's answer to a change that no longer applied, such as an edit to a paragraph someone just deleted.
+    Skipped { from: String, seq: u64 },
     Presence { from: String, caret: Spot, anchor: Option<Spot> },
     Chat { from: String, text: String },
     People { people: Vec<Person>, view_only: bool },
@@ -83,14 +87,24 @@ fn code() -> String {
 
 /// The addresses other computers on the network can reach this one at.
 pub fn addresses() -> Vec<String> {
-    let found = UdpSocket::bind(("0.0.0.0", 0)).and_then(|socket| {
+    // The address this computer would use to reach the internet, then every address its own name resolves to,
+    // which also covers an office network with no internet.
+    let outward = UdpSocket::bind(("0.0.0.0", 0)).and_then(|socket| {
         socket.connect(("192.0.2.1", 9))?;
         socket.local_addr()
     });
-    match found {
-        Ok(address) if !address.ip().is_loopback() && !address.ip().is_unspecified() => vec![format!("{}:{PORT}", address.ip())],
-        _ => vec![format!("127.0.0.1:{PORT}")],
+    let named = std::env::var("COMPUTERNAME").ok().and_then(|name| (name.as_str(), PORT).to_socket_addrs().ok()).into_iter().flatten();
+    let mut found: Vec<String> = Vec::new();
+    for ip in outward.into_iter().chain(named).map(|address| address.ip()).filter(|ip| ip.is_ipv4() && !ip.is_loopback() && !ip.is_unspecified()) {
+        let shown = format!("{ip}:{PORT}");
+        if !found.contains(&shown) {
+            found.push(shown);
+        }
     }
+    if found.is_empty() {
+        found.push(format!("127.0.0.1:{PORT}"));
+    }
+    found
 }
 
 struct Peer {
@@ -165,14 +179,18 @@ struct Request {
 }
 
 fn read_request(stream: &mut BufReader<TcpStream>) -> Option<Request> {
+    // The request line and headers together may not be longer than this, so a stranger can't fill memory with one endless line.
+    let mut head = stream.by_ref().take(16 * 1024);
     let mut first = String::new();
-    stream.read_line(&mut first).ok()?;
+    head.read_line(&mut first).ok()?;
     let mut parts = first.split_whitespace();
     let (method, target) = (parts.next()?.to_string(), parts.next()?.to_string());
     let mut length = 0;
     loop {
         let mut header = String::new();
-        stream.read_line(&mut header).ok()?;
+        if head.read_line(&mut header).ok()? == 0 {
+            return None;
+        }
         let header = header.trim_end();
         if header.is_empty() {
             break;
@@ -211,7 +229,6 @@ impl Host {
             std::io::ErrorKind::AddrInUse => format!("Another program, or another Slate, is already hosting on port {PORT}."),
             _ => format!("Slate could not start hosting: {error}"),
         })?;
-        listener.set_nonblocking(true).map_err(|error| error.to_string())?;
         let code = code();
         let hub = Arc::new(Mutex::new(Hub {
             code: code.clone(),
@@ -230,17 +247,19 @@ impl Host {
             context: context.clone(),
         }));
         let shared = hub.clone();
-        std::thread::spawn(move || loop {
-            if lock(&shared).closed {
-                break;
-            }
-            match listener.accept() {
-                Ok((stream, address)) => {
-                    let hub = shared.clone();
-                    std::thread::spawn(move || serve(hub, stream, address));
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                // `stop` connects once to wake this loop, so the port is free as soon as hosting ends.
+                if lock(&shared).closed {
+                    break;
                 }
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(100)),
-                Err(_) => std::thread::sleep(Duration::from_millis(100)),
+                match stream.and_then(|stream| Ok((stream.peer_addr()?, stream))) {
+                    Ok((address, stream)) => {
+                        let hub = shared.clone();
+                        std::thread::spawn(move || serve(hub, stream, address));
+                    }
+                    Err(_) => std::thread::sleep(Duration::from_millis(50)),
+                }
             }
         });
         Ok(Self { hub, code, addresses: addresses() })
@@ -259,11 +278,12 @@ impl Host {
         hub.broadcast(&Message::Ended, true);
         hub.closed = true;
         hub.streams.clear();
+        drop(hub);
+        let _ = TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], PORT)), Duration::from_secs(2));
     }
 }
 
 fn serve(hub: Arc<Mutex<Hub>>, stream: TcpStream, address: SocketAddr) {
-    let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
     let _ = stream.set_nodelay(true);
     let Ok(clone) = stream.try_clone() else { return };
@@ -343,9 +363,12 @@ fn join_route(hub: &Mutex<Hub>, stream: &mut TcpStream, ip: IpAddr, text: &dyn F
         return respond(stream, "503 Service Unavailable", &serde_json::json!({ "error": "The host could not share the script. Try again." }));
     };
     let mut hub = lock(hub);
+    let Some(id_base) = (hub.joined + 1).checked_mul(ID_SPACE).and_then(|offset| hub.id_base.checked_add(offset)).filter(|base| base.checked_add(ID_SPACE).is_some()) else {
+        return respond(stream, "503 Service Unavailable", &serde_json::json!({ "error": "This session has no room left for another writer. The host can end the session and start hosting again." }));
+    };
     hub.joined += 1;
     let number = hub.joined;
-    let name = Some(text("name").trim().to_string()).filter(|name| !name.is_empty()).unwrap_or_else(|| format!("Guest {number}"));
+    let name = Some(text("name").trim().chars().take(NAME_LENGTH).collect::<String>()).filter(|name| !name.is_empty()).unwrap_or_else(|| format!("Guest {number}"));
     let person = Person { id: format!("guest-{number}"), name, color: number as usize, host: false };
     let peer = Peer { person: person.clone(), token: token(), streams: 0, seen: Instant::now() };
     let reply = serde_json::json!({
@@ -353,7 +376,7 @@ fn join_route(hub: &Mutex<Hub>, stream: &mut TcpStream, ip: IpAddr, text: &dyn F
         "version": env!("CARGO_PKG_VERSION"),
         "token": peer.token,
         "me": person,
-        "id_base": hub.id_base + number * ID_SPACE,
+        "id_base": id_base,
         "script": serde_json::from_str::<serde_json::Value>(&script).unwrap_or_default(),
         "at": at,
         "people": hub.people().into_iter().chain(std::iter::once(person.clone())).collect::<Vec<_>>(),
@@ -583,7 +606,7 @@ pub struct Session {
     confirmed: Script,
     pending: VecDeque<(u64, Change)>,
     seq: u64,
-    next_id: u32,
+    ids: slate_core::model::IdRange,
     sent: Option<u64>,
     shared_caret: Option<(Spot, Option<Spot>)>,
     presence_at: Instant,
@@ -599,14 +622,22 @@ pub fn locate(script: &Script, spot: Spot) -> Option<Pos> {
     Some(Pos { block, offset: spot.offset.min(script.blocks[block].len()) })
 }
 
+fn highest_id(script: &Script) -> u32 {
+    script.blocks.iter().map(|block| block.id).chain(script.beats.iter().map(|beat| beat.id)).max().unwrap_or(0)
+}
+
 fn first_free_range(script: &Script) -> u32 {
-    let highest = script.blocks.iter().map(|block| block.id).max().unwrap_or(0);
-    (highest / ID_SPACE + 1) * ID_SPACE
+    (highest_id(script) / ID_SPACE + 1) * ID_SPACE
 }
 
 impl Session {
     pub fn host(context: &egui::Context, editor: &mut Editor, name: &str, view_only: bool) -> Result<Self, String> {
         editor.script.ensure_ids();
+        if highest_id(&editor.script) > u32::MAX / 2 {
+            let mut script = editor.script.clone();
+            script.renumber_ids();
+            editor.replace_script(script);
+        }
         let me = Person { id: "host".into(), name: Some(name.trim().to_string()).filter(|name| !name.is_empty()).unwrap_or_else(|| "Host".into()), color: 0, host: true };
         let base = first_free_range(&editor.script);
         let host = Host::start(context, me.clone(), base, view_only)?;
@@ -622,7 +653,7 @@ impl Session {
             confirmed: Script::default(),
             pending: VecDeque::new(),
             seq: 0,
-            next_id: base,
+            ids: slate_core::model::IdRange(Some((base, base.saturating_add(ID_SPACE)))),
             sent: None,
             shared_caret: None,
             presence_at: Instant::now(),
@@ -669,7 +700,7 @@ impl Session {
             confirmed: script.clone(),
             pending: VecDeque::new(),
             seq: 0,
-            next_id,
+            ids: slate_core::model::IdRange(Some((next_id, next_id.saturating_add(ID_SPACE)))),
             sent: None,
             shared_caret: None,
             presence_at: Instant::now(),
@@ -718,6 +749,10 @@ impl Session {
             }
             Message::People { people, view_only } => {
                 self.presence.retain(|id, _| people.iter().any(|person| person.id == *id));
+                // Someone new has no carets yet, so this writer's is sent again.
+                if people.len() > self.people.len() {
+                    self.shared_caret = None;
+                }
                 self.people = people;
                 self.view_only = view_only;
             }
@@ -732,7 +767,8 @@ impl Session {
             editor.replace_script(self.known.clone());
         }
         let local = if self.can_edit() && self.sent != Some(editor.revision) {
-            editor.claim_ids(&mut self.next_id);
+            editor.script.id_range = self.ids.clone();
+            editor.script.ensure_ids();
             let changes = sync::diff(&self.known, &editor.script);
             self.known = editor.script.clone();
             changes
@@ -757,7 +793,12 @@ impl Session {
                     if hub.peers.len() != before {
                         hub.announce();
                     }
-                    self.people = hub.people();
+                    let people = hub.people();
+                    if people.len() > self.people.len() {
+                        self.shared_caret = None;
+                    }
+                    self.presence.retain(|id, _| people.iter().any(|person| person.id == *id));
+                    self.people = people;
                     self.view_only = hub.view_only;
                     (std::mem::take(&mut hub.inbox), std::mem::take(&mut hub.snapshots))
                 };
@@ -768,13 +809,17 @@ impl Session {
                                 Change::Paragraph { block, .. } => self.known.blocks.iter().find(|known| known.id == block.id).cloned(),
                                 _ => None,
                             };
-                            if let Some(applied) = sync::apply(&mut self.known, change) {
-                                lock(&hub).broadcast(&Message::Change { change: applied.clone(), from: from.clone(), seq }, true);
-                                let for_editor = match applied {
-                                    Change::Paragraph { block, .. } => Change::Paragraph { block, base },
-                                    other => other,
-                                };
-                                editor.apply_remote(vec![for_editor]);
+                            match sync::apply(&mut self.known, change) {
+                                Some(applied) => {
+                                    lock(&hub).broadcast(&Message::Change { change: applied.clone(), from: from.clone(), seq }, true);
+                                    let for_editor = match applied {
+                                        Change::Paragraph { block, .. } => Change::Paragraph { block, base },
+                                        other => other,
+                                    };
+                                    editor.apply_remote(vec![for_editor]);
+                                }
+                                // The sender still has to hear that this change is settled, or it would wait for it forever.
+                                None => lock(&hub).broadcast(&Message::Skipped { from: from.clone(), seq }, true),
                             }
                         }
                         Message::Presence { caret, anchor, .. } => {
@@ -783,7 +828,7 @@ impl Session {
                             self.take(message);
                         }
                         Message::Chat { text, .. } => {
-                            let message = Message::Chat { from, text };
+                            let message = Message::Chat { from, text: text.chars().take(CHAT_LENGTH).collect() };
                             lock(&hub).broadcast(&message, true);
                             self.take(message);
                         }
@@ -815,11 +860,15 @@ impl Session {
                         Link::Message(Message::Change { change, from, seq }) => {
                             sync::apply(&mut self.confirmed, change);
                             if from == self.me.id {
-                                while self.pending.front().is_some_and(|(sent, _)| *sent <= seq) {
-                                    self.pending.pop_front();
-                                }
+                                self.pending.retain(|(sent, _)| *sent > seq);
                             }
                             heard = true;
+                        }
+                        Link::Message(Message::Skipped { from, seq }) => {
+                            if from == self.me.id {
+                                self.pending.retain(|(sent, _)| *sent > seq);
+                                heard = true;
+                            }
                         }
                         Link::Message(Message::Snapshot { script }) => {
                             self.known = (*script).clone();
@@ -830,7 +879,14 @@ impl Session {
                             ended = Some(Event::Notice("You were away for a while, so Slate loaded the host's script again.".into()));
                         }
                         Link::Message(Message::Ended) => ended = Some(Event::Ended("The host ended the session.".into())),
-                        Link::Message(message) => self.take(message),
+                        Link::Message(message) => {
+                            self.take(message);
+                            // Changes the host refused while guests may only watch will never be confirmed.
+                            if !self.can_edit() && !self.pending.is_empty() {
+                                self.pending.clear();
+                                heard = true;
+                            }
+                        }
                         Link::Reconnecting => self.status = Some("The connection to the host dropped. Reconnecting...".into()),
                         Link::Connected => self.status = None,
                         Link::Lost(why) => ended = Some(Event::Ended(why)),
@@ -847,6 +903,8 @@ impl Session {
                 }
             }
         }
+        // Set again last: a co-writer's script settings or a reloaded script arrive without it.
+        editor.script.id_range = self.ids.clone();
         self.sent = Some(editor.revision);
         self.share_caret(editor);
         ended
@@ -961,9 +1019,8 @@ mod tests {
         assert_eq!(host.people.iter().map(|person| person.name.as_str()).collect::<Vec<_>>(), vec!["Ana", "Ben", "Cal"]);
 
         guests[0].0.say("Cut the gull?");
-        run_until(&mut host, &mut host_editor, &mut guests, |_, guests| guests[1].0.chat.len() == 1);
+        run_until(&mut host, &mut host_editor, &mut guests, |_, guests| guests[1].0.chat.len() == 1 && guests[1].0.presence.contains_key("guest-1") && guests[1].0.presence.contains_key("host"));
         assert_eq!(guests[1].0.chat[0].text, "Cut the gull?");
-        assert!(guests[1].0.presence.contains_key("guest-1"));
 
         host.end();
         let started = Instant::now();
@@ -1004,6 +1061,78 @@ mod tests {
         run_until(&mut host, &mut host_editor, &mut guests, |host, guests| host.script.blocks[0].text == "Ana: Waves. Ben was here." && guests[0].1.script == host.script && guests[0].0.pending.is_empty());
         assert_eq!(guests[0].1.caret, Pos { block: 0, offset: 25 });
         host.end();
+    }
+
+    fn scribble(seed: &mut u64, editor: &mut Editor) {
+        let mut roll = |limit: usize| {
+            *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((*seed >> 33) as usize) % limit.max(1)
+        };
+        let block = roll(editor.script.blocks.len());
+        let offset = roll(editor.script.blocks[block].len() + 1);
+        editor.set_caret(Pos { block, offset }, false);
+        match roll(12) {
+            0..=4 => editor.insert(["sea ", "x", "Mara. ", "é"][roll(4)]),
+            5 | 6 => editor.erase(false),
+            7 => editor.erase(true),
+            8 => editor.enter(),
+            9 => editor.undo(),
+            10 => {
+                let to = roll(editor.script.blocks.len());
+                editor.select(Pos { block: block.min(to), offset: 0 }, Pos { block: block.max(to), offset: 0 });
+                editor.erase(false);
+            }
+            _ => editor.insert("one\ntwo"),
+        }
+    }
+
+    #[test]
+    fn random_edits_from_three_writers_end_up_identical() {
+        let _port = PORT_IN_USE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        for round in 0..6u64 {
+            let context = egui::Context::default();
+            let blocks = (1..=6).map(|id| Block { id, ..Block::new(ACTION, "The beam sweeps the water.") }).collect();
+            let mut host_editor = Editor::new(Script { blocks, ..Script::default() });
+            let mut host = host_on_port(&context, &mut host_editor);
+            let Role::Host(hosting) = &host.role else { unreachable!() };
+            let code = hosting.code.clone();
+            let (mut ben, script) = join_while_hosting(&context, &mut host, &mut host_editor, &code, "Ben").unwrap();
+            let mut ben_editor = Editor::new(script);
+            let (mut cal, script) = join_while_hosting(&context, &mut host, &mut host_editor, &code, "Cal").unwrap();
+            let mut cal_editor = Editor::new(script);
+            let mut seed = 0x5eed + round;
+            for step in 0..150 {
+                scribble(&mut seed, &mut host_editor);
+                scribble(&mut seed, &mut ben_editor);
+                scribble(&mut seed, &mut cal_editor);
+                if step % 2 == 0 {
+                    host.update(&mut host_editor);
+                }
+                if step % 3 != 0 {
+                    ben.update(&mut ben_editor);
+                }
+                cal.update(&mut cal_editor);
+                if step % 10 == 0 {
+                    std::thread::sleep(Duration::from_millis(3));
+                }
+            }
+            let started = Instant::now();
+            let mut calm = 0;
+            while calm < 15 {
+                host.update(&mut host_editor);
+                ben.update(&mut ben_editor);
+                cal.update(&mut cal_editor);
+                let settled = ben_editor.script == host_editor.script && cal_editor.script == host_editor.script && ben.pending.is_empty() && cal.pending.is_empty();
+                calm = if settled { calm + 1 } else { 0 };
+                assert!(started.elapsed() < Duration::from_secs(15), "round {round} did not settle");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let ids: Vec<u32> = host_editor.script.blocks.iter().map(|block| block.id).collect();
+            let unique: std::collections::HashSet<u32> = ids.iter().copied().collect();
+            assert_eq!(ids.len(), unique.len(), "round {round} has paragraphs sharing an id");
+            assert!(host_editor.script.blocks.iter().all(|block| block.styles.len() == block.text.chars().count()));
+            host.end();
+        }
     }
 
     #[test]

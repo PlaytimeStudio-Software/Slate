@@ -109,13 +109,15 @@ fn check_with(source: &str, public_key: &str) -> Result<Release, String> {
     if !signed(&release, public_key) {
         return Err("The update is not signed by Playtime Studio, so it was refused.".into());
     }
-    release.location = match source.rfind(['/', '\\']) {
-        Some(end) => format!("{}{}", &source[..=end], release.file),
-        None => release.file.clone(),
+    let names_the_feed = source.to_ascii_lowercase().ends_with(".json");
+    release.location = if web(source) || names_the_feed {
+        match source.rfind(['/', '\\']) {
+            Some(end) => format!("{}{}", &source[..=end], release.file),
+            None => release.file.clone(),
+        }
+    } else {
+        Path::new(source).join(&release.file).to_string_lossy().into_owned()
     };
-    if !web(source) && Path::new(source).extension().is_none() {
-        release.location = Path::new(source).join(&release.file).to_string_lossy().into_owned();
-    }
     Ok(release)
 }
 
@@ -288,6 +290,11 @@ mod tests {
         let release = check_with(&folder.to_string_lossy(), TEST_KEY).unwrap();
         assert_eq!((release.version.as_str(), release.notes.as_str()), ("9.9.9", "Fixes"));
         assert_eq!(PathBuf::from(&release.location), folder.join("Slate-Setup-9.9.9.exe"));
+        let dotted = folder.with_extension("v2");
+        fs::create_dir_all(&dotted).unwrap();
+        fs::write(dotted.join("latest.json"), feed(&"ab".repeat(32))).unwrap();
+        assert_eq!(PathBuf::from(check_with(&dotted.to_string_lossy(), TEST_KEY).unwrap().location), dotted.join("Slate-Setup-9.9.9.exe"));
+        fs::remove_dir_all(&dotted).unwrap();
         let tampered = feed(&"cd".repeat(32));
         fs::write(folder.join("latest.json"), tampered).unwrap();
         assert_eq!(check_with(&folder.join("latest.json").to_string_lossy(), TEST_KEY).err().unwrap(), "The update is not signed by Playtime Studio, so it was refused.");

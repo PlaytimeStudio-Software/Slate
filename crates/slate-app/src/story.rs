@@ -19,6 +19,8 @@ pub enum Mode {
 #[derive(Default)]
 pub struct Story {
     pub message: Option<String>,
+    /// A guest in a live session may not export or print the host's script.
+    pub no_export: bool,
     beat: Option<u32>,
     scene: Option<usize>,
     archived: bool,
@@ -253,7 +255,7 @@ impl Story {
         ui.horizontal(|ui| {
             ui.heading("Scene cards");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Export cards as PDF").clicked() {
+                if ui.add_enabled(!self.no_export, egui::Button::new("Export cards as PDF")).clicked() {
                     if let Some(path) = crate::files::pick_save(&format!("{} cards", editor.script.title), "PDF", "pdf") {
                         self.message = Some(match std::fs::write(&path, slate_core::pdf::cards(&editor.script)) {
                             Ok(()) => format!("Exported {}", path.display()),
@@ -261,7 +263,7 @@ impl Story {
                         });
                     }
                 }
-                if ui.button("Print cards").clicked() {
+                if ui.add_enabled(!self.no_export, egui::Button::new("Print cards")).clicked() {
                     if let Err(error) = crate::files::open_pdf(&format!("{} cards", editor.script.title), &slate_core::pdf::cards(&editor.script)) {
                         self.message = Some(format!("Could not open the cards for printing: {error}"));
                     }

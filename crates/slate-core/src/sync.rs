@@ -136,11 +136,12 @@ pub fn apply(script: &mut Script, change: Change) -> Option<Change> {
             block.normalize();
             let index = position(script, block.id)?;
             let current = &script.blocks[index];
+            let base = base.map(|mut base| {
+                base.normalize();
+                base
+            });
             let result = match base {
-                Some(mut base) if base != *current => {
-                    base.normalize();
-                    merge(&base, current, &block)
-                }
+                Some(base) if base != *current => merge(&base, current, &block),
                 _ => block,
             };
             script.blocks[index] = result.clone();

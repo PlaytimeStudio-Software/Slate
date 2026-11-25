@@ -496,6 +496,7 @@ impl App {
     fn live_frame(&mut self, ui: &egui::Ui) {
         if self.joining.as_ref().is_some_and(std::thread::JoinHandle::is_finished) {
             match self.joining.take().map(std::thread::JoinHandle::join) {
+                Some(Ok(Ok((session, _)))) if self.live.is_some() => session.end(),
                 Some(Ok(Ok((session, script)))) => {
                     let own = std::mem::replace(&mut self.editor, Editor::new(script));
                     self.pages.layout.invalidate();
@@ -1384,7 +1385,7 @@ impl App {
                             ui.label(RichText::new("Host this script").strong());
                             ui.weak("Co-writers on this network join with your computer's address and a code. Only you can save.");
                             ui.checkbox(&mut view_only, "Guests can only watch");
-                            start = primary(ui, "Start hosting").clicked();
+                            start = ui.add_enabled_ui(!joining, |ui| primary(ui, "Start hosting")).inner.clicked();
                             ui.add_space(8.0);
                             ui.separator();
                             ui.label(RichText::new("Join a co-writer").strong());
@@ -1802,6 +1803,7 @@ impl App {
                 }
             }
             Modal::Reports => {
+                let guest = self.guest();
                 let script = &self.editor.script;
                 let tables = [
                     ("Scenes", production::scene_report(script)),
@@ -1850,7 +1852,7 @@ impl App {
                         }
                     });
                     ui.horizontal(|ui| {
-                        if ui.button("Export CSV").clicked() {
+                        if ui.add_enabled(!guest, egui::Button::new("Export CSV")).clicked() {
                             export = Some((tables[self.report].0, production::csv(table)));
                         }
                     });
@@ -2501,6 +2503,7 @@ impl eframe::App for App {
         self.editor.smart_dashes = self.settings.smart_dashes;
         self.pages.spelling = self.settings.spelling;
         self.pages.typewriter = self.settings.typewriter;
+        self.story.no_export = self.guest();
         self.pages.layout.show_deleted = self.settings.show_deleted;
         if let Some((end, start, minutes)) = self.sprint {
             if ui.input(|input| input.time) >= end {

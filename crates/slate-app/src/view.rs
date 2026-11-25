@@ -114,10 +114,14 @@ impl Layout {
                             let at = |position: usize| source.characters.get(position).copied().unwrap_or((length, None));
                             let cells: Vec<(usize, Option<u8>)> = (first..first + count).map(at).collect();
                             let start = at(first).0;
-                            let end = cells.iter().rev().find(|(_, deleted)| deleted.is_none()).map_or(start, |(offset, _)| offset + 1);
+                            let end = cells.iter().rev().find(|(_, deleted)| deleted.is_none()).map_or(start, |(offset, _)| (offset + 1).min(length));
                             (source.block, cells.iter().map(|cell| cell.0).collect(), cells.iter().map(|cell| cell.1).collect(), start, end)
                         }
-                        (index, _) => (index, (first..first + count).collect(), vec![None; count], first, first + count),
+                        (index, _) => {
+                            // A line can show more than the paragraph holds, such as the (CONT'D) added to a cue.
+                            let length = index.map_or(0, |index| script.blocks[index].len());
+                            (index, (first..first + count).map(|offset| offset.min(length)).collect(), vec![None; count], first.min(length), (first + count).min(length))
+                        }
                     };
                     self.lines.push(Line {
                         page,
@@ -775,6 +779,60 @@ mod tests {
         }
         let blue = Color32::from_rgb(0x2d, 0x5b, 0x9d);
         assert_eq!(readable(blue, Color32::WHITE), blue);
+    }
+
+    #[test]
+    fn random_edits_with_marking_on_never_break_the_layout() {
+        for round in 0..40u64 {
+            let mut seed = 0xfeed + round;
+            let mut roll = |limit: usize| {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                ((seed >> 33) as usize) % limit.max(1)
+            };
+            let kinds = [SCENE_HEADING, ACTION, slate_core::model::CHARACTER, slate_core::model::DIALOGUE, slate_core::model::PARENTHETICAL];
+            let blocks = (0..8).map(|index| Block::new(kinds[index % kinds.len()], "The slow beam sweeps the black water again and again tonight.")).collect();
+            let mut editor = Editor::new(Script { blocks, revisions: vec![Default::default(), Default::default()], ..Script::default() });
+            editor.script.options.marking = Some(1);
+            editor.track_revisions();
+            let mut layout = Layout { show_deleted: true, ..Layout::default() };
+            for step in 0..250 {
+                let block = roll(editor.script.blocks.len());
+                let offset = roll(editor.script.blocks[block].len() + 1);
+                editor.set_caret(Pos { block, offset }, false);
+                match roll(14) {
+                    0..=3 => editor.insert(["sea ", "x", "(MORE) ", "é"][roll(4)]),
+                    4..=6 => editor.erase(false),
+                    7 => editor.erase(true),
+                    8 => editor.enter(),
+                    9 => editor.undo(),
+                    10 => editor.redo(),
+                    11 => {
+                        let to = roll(editor.script.blocks.len());
+                        editor.select(Pos { block: block.min(to), offset: 0 }, Pos { block: block.max(to), offset: roll(3) });
+                        editor.erase(false);
+                    }
+                    12 => editor.tab(false),
+                    _ => editor.insert("one\ntwo"),
+                }
+                editor.track_revisions();
+                for block in &editor.script.blocks {
+                    assert_eq!(block.styles.len(), block.text.chars().count(), "round {round} step {step}");
+                    assert!(block.deleted.iter().all(|deletion| deletion.at <= block.len()), "round {round} step {step}");
+                }
+                layout.show_deleted = step % 2 == 0;
+                layout.refresh(&editor);
+                let cell = layout.cell(editor.caret).unwrap_or_else(|| panic!("round {round} step {step}: the caret is on no line"));
+                for (index, line) in layout.lines.iter().enumerate().filter(|(_, line)| line.block.is_some()) {
+                    assert_eq!((line.offsets.len(), line.deleted.len()), (line.text.chars().count(), line.text.chars().count()));
+                    for column in [0, line.column, line.column + line.text.chars().count() / 2, line.column + 200] {
+                        let at = layout.position_in(index, column);
+                        assert!(at.offset <= editor.script.blocks[at.block].len(), "round {round} step {step}");
+                    }
+                }
+                let back = layout.hit(cell.0, cell.1 as f32 + 0.5, cell.2 as f32);
+                assert!(back.is_some(), "round {round} step {step}");
+            }
+        }
     }
 
     #[test]

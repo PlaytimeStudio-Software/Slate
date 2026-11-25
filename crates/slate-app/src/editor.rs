@@ -637,13 +637,19 @@ impl Editor {
                 block.mark_revised(start, finish, set);
             }
         }
-        let kept: String = self.script.blocks[prefix..end].iter().map(|block| block.text.as_str()).collect();
+        // A paragraph that was split or joined, or changed in a way no deletion was recorded for, may have become shorter than a deletion's place in it.
+        for block in &mut self.script.blocks {
+            let length = block.len();
+            block.deleted.iter_mut().for_each(|deletion| deletion.at = deletion.at.min(length));
+        }
+        let kept: Vec<String> = self.script.blocks[prefix..end].iter().map(|block| block.text.clone()).collect();
         let mut gone: Vec<Block> = Vec::new();
         for old in olds.iter().skip(end - prefix) {
             gone.extend(old.removed.iter().cloned());
-            let original = old.styles.iter().any(|style| style.revision != Some(mark)) || old.styles.len() < old.len();
-            // Backspace at the start of a paragraph joins it to the one before; its text lives on there.
-            if original && !old.text.trim().is_empty() && !kept.contains(&old.text) {
+            let original = old.styles.iter().any(|style| style.revision != Some(mark));
+            // Backspace at the start of a paragraph joins it to the one before; its text lives on at the end of that one.
+            let joined = kept.iter().any(|text| text.ends_with(&old.text));
+            if original && !old.text.trim().is_empty() && !joined {
                 gone.push(Block { removed: Vec::new(), deleted: Vec::new(), revision: Some(set), ..old.clone() });
             }
         }
@@ -702,18 +708,6 @@ impl Editor {
         self.undo.clear();
         self.redo.clear();
         self.revision += 1;
-    }
-
-    /// Gives new paragraphs ids from this writer's own range, so two writers adding paragraphs at once never pick the same id.
-    pub fn claim_ids(&mut self, next: &mut u32) {
-        let mut seen = std::collections::HashSet::new();
-        for block in &mut self.script.blocks {
-            if block.id == 0 || !seen.insert(block.id) {
-                block.id = *next;
-                seen.insert(*next);
-                *next += 1;
-            }
-        }
     }
 
     pub fn insert_symbol(&mut self, symbol: &str) {
@@ -1076,10 +1070,10 @@ mod tests {
         assert_eq!(editor.caret, Pos { block: 0, offset: 18 });
         editor.undo();
         assert_eq!(kinds(&editor), vec![pair(ACTION, "Zero one two."), pair(ACTION, "Ben's line.")]);
-        let mut next = 7000;
         editor.set_caret(Pos { block: 1, offset: 11 }, false);
         editor.enter();
-        editor.claim_ids(&mut next);
+        editor.script.id_range = IdRange(Some((7000, 8000)));
+        editor.script.ensure_ids();
         assert_eq!(editor.script.blocks.iter().map(|block| block.id).collect::<Vec<_>>(), vec![1, 50, 7000]);
     }
 

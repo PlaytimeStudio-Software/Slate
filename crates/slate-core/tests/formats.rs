@@ -238,3 +238,58 @@ fn final_draft_revision_colors_come_from_the_file() {
     assert_eq!(script.blocks[0].revision, Some(1));
     assert!(fdx::format(&script).contains("PageColor=\"#FAFADCDCEAEA\""));
 }
+
+#[test]
+fn renumbering_ids_keeps_links_tags_and_locked_pages_attached() {
+    let mut script = Script { blocks: vec![Block { id: 4_000_000_000, ..Block::new(SCENE_HEADING, "INT. A") }, Block { id: 7, ..Block::new(ACTION, "One.") }], ..Script::default() };
+    script.beats = vec![Beat { id: 3_000_000_000, scene: Some(4_000_000_000), links: vec![9], ..Beat::default() }, Beat { id: 9, ..Beat::default() }];
+    script.tags.push(Tag { category: "Props".into(), name: "LAMP".into(), block: 7 });
+    script.locked_pages.push(("2".into(), 7, 0));
+    script.renumber_ids();
+    assert_eq!(script.blocks.iter().map(|block| block.id).collect::<Vec<_>>(), vec![1, 2]);
+    assert_eq!((script.beats[0].id, script.beats[0].scene, script.beats[0].links.clone(), script.beats[1].id), (3, Some(1), vec![4], 4));
+    assert_eq!((script.tags[0].block, script.locked_pages[0].1), (2, 2));
+}
+
+#[test]
+fn awkward_text_survives_every_format() {
+    let pieces = ["", " ", "A", "<b>&amp;\"quotes\"</b>", "naïve café — “smart” …", "日本語のセリフ", "  leading and trailing  ", "*stars* _under_ **bold**", "INT. HOUSE - DAY", "(beat)", "CUT TO:", ">centered<", "====", "@NAME", "!forced", "~lyric", "[[note]]", "/* boneyard */", "a\tb", "x".repeat(400).as_str()].map(String::from);
+    let mut seed = 99u64;
+    let mut roll = |limit: usize| {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        ((seed >> 33) as usize) % limit
+    };
+    for _ in 0..200 {
+        let blocks: Vec<Block> = (0..1 + roll(40))
+            .map(|_| {
+                let mut block = Block::new(KINDS[roll(KINDS.len())], &pieces[roll(pieces.len())]);
+                let length = block.len();
+                if length > 0 {
+                    let (from, bold) = (roll(length), roll(2) == 0);
+                    for style in &mut block.styles[from..] {
+                        style.bold = bold;
+                        style.italic = !bold;
+                        style.revision = Some(1);
+                    }
+                }
+                block.dual = roll(9) == 0;
+                block.omitted = roll(11) == 0;
+                block
+            })
+            .collect();
+        let mut script = Script { blocks, title: pieces[roll(pieces.len())].clone(), revisions: vec![RevisionSet::default(), RevisionSet::default()], ..Script::default() };
+        script.options.scene_numbers = roll(2) == 0;
+        script.normalize();
+        let final_draft = fdx::parse(&fdx::format(&script), "Fuzz").expect("Slate reads the Final Draft files it writes");
+        // Cues, headings and transitions are written in capitals, as Final Draft keeps them.
+        let texts = |script: &Script| script.blocks.iter().filter(|block| !block.text.trim().is_empty()).map(|block| block.text.trim().to_uppercase()).collect::<Vec<_>>();
+        assert_eq!(texts(&final_draft), texts(&script));
+        fountain::parse(&fountain::format(&script), "Fuzz");
+        assert!(slate_core::pdf::export(&script).starts_with(b"%PDF"));
+        assert!(slate_core::pdf::cards(&script).starts_with(b"%PDF"));
+        assert!(slate_core::rtf::export(&script).starts_with("{\\rtf"));
+        let json = Script::from_json(&script.to_json()).expect("Slate reads the scripts it saves");
+        assert_eq!(json, script);
+        slate_core::stats::compute(&script);
+    }
+}

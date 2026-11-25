@@ -172,7 +172,7 @@ pub fn versions(key: &str) -> Vec<(u64, PathBuf)> {
         .flatten()
         .filter_map(|entry| Some((entry.path().file_stem()?.to_str()?.parse().ok()?, entry.path())))
         .collect();
-    found.sort_by(|left, right| right.0.cmp(&left.0));
+    found.sort_by_key(|(saved, _)| std::cmp::Reverse(*saved));
     found
 }
 

@@ -394,7 +394,22 @@ pub struct Script {
     /// Paragraphs deleted from the end of the script while changes were marked.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub removed_end: Vec<Block>,
+    /// In a live session, the range new paragraph and beat ids are taken from, so writers never pick the same one.
+    #[serde(skip)]
+    pub id_range: IdRange,
 }
+
+/// A working setting, not part of the script: it is never saved and two scripts that differ only in it are equal.
+#[derive(Clone, Debug, Default)]
+pub struct IdRange(pub Option<(u32, u32)>);
+
+impl PartialEq for IdRange {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for IdRange {}
 
 pub struct Scene {
     pub index: usize,
@@ -441,7 +456,11 @@ impl Script {
     }
 
     pub fn ensure_ids(&mut self) {
-        let mut next = self.blocks.iter().map(|block| block.id).chain(self.beats.iter().map(|beat| beat.id)).max().unwrap_or(0);
+        let ids = self.blocks.iter().map(|block| block.id).chain(self.beats.iter().map(|beat| beat.id));
+        let mut next = match self.id_range.0 {
+            Some((from, to)) => ids.filter(|id| (from..to).contains(id)).max().unwrap_or(from.saturating_sub(1)),
+            None => ids.max().unwrap_or(0),
+        };
         let mut seen = std::collections::HashSet::new();
         for block in &mut self.blocks {
             if block.id == 0 || !seen.insert(block.id) {
@@ -457,6 +476,22 @@ impl Script {
                 seen.insert(next);
             }
         }
+    }
+
+    /// Gives every paragraph and beat a small id again, keeping beat links, tags and locked pages attached.
+    /// Live sessions hand each writer a block of ids, so a script hosted very many times would otherwise run out.
+    pub fn renumber_ids(&mut self) {
+        let old: Vec<u32> = self.blocks.iter().map(|block| block.id).chain(self.beats.iter().map(|beat| beat.id)).collect();
+        let new: std::collections::HashMap<u32, u32> = old.iter().zip(1..).map(|(old, new)| (*old, new)).collect();
+        let moved = |id: &mut u32| *id = new.get(id).copied().unwrap_or(0);
+        self.blocks.iter_mut().for_each(|block| moved(&mut block.id));
+        for beat in &mut self.beats {
+            moved(&mut beat.id);
+            beat.scene = beat.scene.and_then(|scene| new.get(&scene).copied());
+            beat.links = beat.links.iter().filter_map(|link| new.get(link).copied()).collect();
+        }
+        self.tags.iter_mut().for_each(|tag| moved(&mut tag.block));
+        self.locked_pages.iter_mut().for_each(|(_, id, _)| moved(id));
     }
 
     pub fn act_names(&self) -> Vec<String> {

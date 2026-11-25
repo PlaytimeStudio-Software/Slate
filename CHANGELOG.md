@@ -2,6 +2,20 @@
 
 All notable changes to Slate are recorded here.
 
+## Unreleased
+
+Fixes from a review of the code with randomized tests (three writers editing at once, 10,000 random edits with Mark changes on, and 200 random scripts through every file format).
+
+- Live session: the host stopped taking in changes after about 128 messages in some conditions, and answered each message up to a tenth of a second late. It now accepts connections as they arrive.
+- Live session: a guest whose edit landed in a paragraph someone had just deleted fell out of step with the host for the rest of the session. The host now answers every change.
+- Live session: a guest's unsent changes are dropped cleanly when the host switches to "Guests can only watch", instead of leaving the guest out of step.
+- Live session: adding a beat or locking pages during a session could give a new paragraph or beat a number another writer was about to use. Everyone's new numbers now come from their own range, and a script hosted a great many times is renumbered when hosting starts.
+- Live session: guests could still export report CSVs and export or print scene cards; these are now turned off for guests like the other exports.
+- Live session: Start hosting is turned off while a join is in progress; someone who joins sees everyone's caret at once; names are limited to 40 characters and chat messages to 2,000; the host shows every address of the computer, including on a network with no internet.
+- Clicking on the "(CONT'D)" beside a character name could put the caret past the end of the name.
+- With Mark changes on, joining or splitting paragraphs could leave crossed-out text recorded past the end of its paragraph; a deleted paragraph was sometimes not shown as deleted when its text also appeared inside a neighbor.
+- Updates: an update source that is a folder with a dot in its name (such as `updates.v2`) looked for the setup in the wrong folder.
+
 ## 1.2.0 — 2026-11-25
 
 - Live session on the local network (File > Live session): one writer hosts and others join with the address and an eight-digit code. Everyone's changes appear on every computer, co-writers' carets show in their color with their name, the Navigator shows who is in which scene, Follow keeps your view on someone, and a Chat tab sits beside Script notes. Undo is your own. Guests cannot save, export or print, and their own script comes back when they leave. The host can make guests watch only.
