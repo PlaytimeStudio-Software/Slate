@@ -2,7 +2,7 @@
 
 All notable changes to Slate are recorded here.
 
-## Unreleased
+## 1.2.0 — 2026-11-25
 
 - Live session on the local network (File > Live session): one writer hosts and others join with the address and an eight-digit code. Everyone's changes appear on every computer, co-writers' carets show in their color with their name, the Navigator shows who is in which scene, Follow keeps your view on someone, and a Chat tab sits beside Script notes. Undo is your own. Guests cannot save, export or print, and their own script comes back when they leave. The host can make guests watch only.
 - While Mark changes is on, deleted words and paragraphs stay on screen crossed out in the revision color, and View > Deleted text hides them. Printed pages and exports leave them out, and lines that only lost words still get their revision asterisk. Clear marks removes them.
