@@ -138,6 +138,11 @@ impl Layout {
         }
     }
 
+    /// Forgets the cached pages, for when the editor is replaced by another and its change counter starts again.
+    pub fn invalidate(&mut self) {
+        self.key = None;
+    }
+
     pub fn screen(&self) -> &Pagination {
         self.screen.as_ref().unwrap_or(&self.pagination)
     }
@@ -247,6 +252,18 @@ pub struct PageView {
     context: Option<(Pos, Pos, String)>,
     pub spelling: bool,
     pub typewriter: bool,
+    pub read_only: bool,
+    pub others: Vec<Other>,
+    pub follow: Option<Pos>,
+}
+
+/// A co-writer's caret and selection in a live session.
+pub struct Other {
+    pub caret: Pos,
+    pub anchor: Option<Pos>,
+    pub color: Color32,
+    pub name: String,
+    pub named: bool,
 }
 
 enum Choice {
@@ -353,7 +370,16 @@ impl PageView {
 
     fn keys(&mut self, ui: &egui::Ui, editor: &mut Editor) {
         let events = ui.input(|input| input.events.clone());
+        let moving = |key: &Key| matches!(key, Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown | Key::Home | Key::End | Key::PageUp | Key::PageDown);
         for event in events {
+            let edits = match &event {
+                egui::Event::Copy | egui::Event::Ime(_) => false,
+                egui::Event::Key { key, modifiers, .. } => !moving(key) && !(modifiers.ctrl && *key == Key::A),
+                _ => true,
+            };
+            if self.read_only && edits {
+                continue;
+            }
             if self.popup.as_ref().is_some_and(|popup| popup.at != editor.caret) {
                 self.popup = None;
             }
@@ -512,7 +538,7 @@ impl PageView {
             let spelling_on = self.spelling;
             let wrong = context.as_ref().filter(|_| spelling_on).is_some_and(|(_, _, word)| self.speller.wrong(word, &editor.script.dictionary));
             response.context_menu(|ui| {
-                if let (true, Some((from, to, word))) = (wrong, &context) {
+                if let (true, false, Some((from, to, word))) = (wrong, self.read_only, &context) {
                     let found = Speller::suggestions(word);
                     for suggestion in &found {
                         if ui.button(suggestion).clicked() {
@@ -532,7 +558,7 @@ impl PageView {
                     ui.separator();
                 }
                 let selected = editor.selection().is_some();
-                if ui.add_enabled(selected, egui::Button::new("Cut")).clicked() {
+                if ui.add_enabled(selected && !self.read_only, egui::Button::new("Cut")).clicked() {
                     ui.ctx().copy_text(editor.selected_text());
                     editor.erase(false);
                     ui.close();
@@ -541,7 +567,7 @@ impl PageView {
                     ui.ctx().copy_text(editor.selected_text());
                     ui.close();
                 }
-                if ui.button("Paste").clicked() {
+                if ui.add_enabled(!self.read_only, egui::Button::new("Paste")).clicked() {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaste);
                     ui.close();
                 }
@@ -667,6 +693,34 @@ impl PageView {
                 }
                 if response.has_focus() {
                     ui.ctx().request_repaint_after_secs(0.3);
+                }
+                for other in &self.others {
+                    if let Some((from, to)) = other.anchor.filter(|anchor| *anchor != other.caret).map(|anchor| (anchor.min(other.caret), anchor.max(other.caret))) {
+                        for line in self.layout.lines.iter().filter(|line| line.block.is_some_and(|block| (from.block..=to.block).contains(&block))) {
+                            let block = line.block.unwrap_or_default();
+                            let first = if block > from.block { 0 } else { from.offset };
+                            let last = if block < to.block { usize::MAX } else { to.offset };
+                            let at = origin(line.page) + Vec2::new(line.column as f32 * cell.x, line.row as f32 * cell.y);
+                            for index in (0..line.offsets.len()).filter(|index| line.deleted[*index].is_none() && (first..last).contains(&line.offsets[*index])) {
+                                painter.rect_filled(Rect::from_min_size(at + Vec2::new(index as f32 * cell.x, 0.0), cell), 0.0, other.color.gamma_multiply(0.25));
+                            }
+                        }
+                    }
+                    let Some((page, row, column)) = self.layout.cell(other.caret) else { continue };
+                    let top = origin(page) + Vec2::new(column as f32 * cell.x, row as f32 * cell.y);
+                    painter.rect_filled(Rect::from_min_size(top, Vec2::new(2.0, cell.y)), 0.0, other.color);
+                    if !other.named {
+                        continue;
+                    }
+                    let label = painter.layout_no_wrap(other.name.clone(), FontId::proportional(11.0), Color32::WHITE);
+                    let tag = Rect::from_min_size(top - Vec2::new(0.0, label.size().y + 4.0), label.size() + Vec2::new(8.0, 4.0));
+                    painter.rect_filled(tag, 4.0, other.color);
+                    painter.galley(tag.min + Vec2::new(4.0, 2.0), label, Color32::WHITE);
+                }
+                if let Some(target) = self.follow.take().and_then(|target| self.layout.cell(target)) {
+                    let (page, row, column) = target;
+                    let top = origin(page) + Vec2::new(column as f32 * cell.x, row as f32 * cell.y);
+                    ui.scroll_to_rect(Rect::from_min_size(top, cell), Some(egui::Align::Center));
                 }
                 if self.reveal {
                     if self.typewriter {

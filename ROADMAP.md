@@ -92,7 +92,8 @@ Each phase ends with its features covered by tests in the crate that owns them a
 
 ### Phase 9: Collaboration (large)
 - Live shared sessions with presence and remote cursors, and chat.
-- Builds on Huddle (`huddle.playtime.studio`), the server and sign-in Forge3D's Live Session already uses. The design is in `docs/COLLABORATION.md`: sessions through Huddle rooms and on the local network, browser sign-in handed to Slate (needs new Huddle endpoints, listed there), and guests who cannot save.
+- Done on the local network: File > Live session hosts or joins with an address and code; changes, carets, chat, Follow, watch-only guests, and guests who cannot save. Tested between two copies on one computer; still to test on two Windows PCs.
+- Still to do: sessions through Huddle (`huddle.playtime.studio`), the server and sign-in Forge3D's Live Session already uses. The design is in `docs/COLLABORATION.md`: sessions through Huddle rooms and on the local network, browser sign-in handed to Slate (needs new Huddle endpoints, listed there), and guests who cannot save.
 
 ## Order and sizing
 

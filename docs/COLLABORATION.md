@@ -1,6 +1,6 @@
 # Live collaboration design (Phase 9)
 
-Status: proposal with the four open decisions settled (2026-11-25). Nothing here is built yet.
+Status: the local network path is built (`crates/slate-core/src/sync.rs`, `crates/slate-app/src/live.rs`). Sessions through Huddle are not built yet; they wait on the Huddle sign-in endpoints below.
 
 ## What writers get
 
@@ -22,9 +22,9 @@ Two or more people write in the same script at the same time, each on their own 
 
 Only the host's copy of the script is kept. While someone is a guest:
 
-- **Save**, **Save as**, every **Export** and **Print** are turned off, with "Only the host can save during a live session" as the hint. Ctrl+S does nothing but show that line in the status bar.
+- **Save**, **Save as**, every **Export**, **Print** and **Versions** are turned off, and Ctrl+S only shows "Only the host can save during a live session" in the status bar.
 - Slate does not keep five-minute versions of the shared script, and does not keep it as the last draft to reopen at launch.
-- Copy works inside Slate, but the clipboard is the only way text leaves the session; the host can turn on **Guests can only watch**, which also turns off copying.
+- Copy still works, so the clipboard is the one way text leaves the session.
 - When a guest leaves, or the session ends, the shared script closes and the guest's own draft from before they joined comes back, with its unsaved changes.
 
 ## What Forge3D already does
@@ -52,30 +52,31 @@ The host is the authority: every change goes through the host, which puts it in 
 
 ### Changes are made per paragraph
 
-Every paragraph already has a stable `id` (`Block.id`, kept unique by `Script::ensure_ids`). Changes name paragraphs by id, never by position, so a paragraph added above yours does not shift what you are editing.
+Every paragraph already has a stable `id` (`Block.id`, kept unique by `Script::ensure_ids`). Changes name paragraphs by id, never by position, so a paragraph added above yours does not shift what you are editing. Each frame, Slate compares the script with what it last shared (`sync::diff`) and sends the differences:
 
 | Change | Example |
 |---|---|
-| Edit text | `{ "t": "edit", "block": 418, "at": 12, "remove": 5, "text": "quietly", "styles": [...], "base": 37 }` |
+| A paragraph's text, styles and settings | `{ "t": "paragraph", "block": { "id": 418, "kind": "Action", "text": "..." }, "base": { ...the sender's previous copy... } }` |
 | Add paragraphs | `{ "t": "insert", "after": 418, "blocks": [{ "id": 902, "kind": "Dialogue", "text": "..." }] }` |
-| Remove paragraphs | `{ "t": "remove", "blocks": [419, 420] }` |
-| Change a paragraph's settings | `{ "t": "block", "block": 418, "kind": "Character", "dual": false, "note": "..." }` |
-| Move scenes | `{ "t": "move", "blocks": [500, 501, 502], "after": 120 }` |
-| Change the script around the text | `{ "t": "script", "field": "title_page", "value": {...} }` for the title page, options, revision sets, tags, beats, acts, project notes, character colors and voices |
+| Remove paragraphs | `{ "t": "remove", "ids": [419, 420] }` |
+| Move paragraphs | `{ "t": "order", "ids": [ ...every paragraph id in the new order... ] }` |
+| Everything around the text | `{ "t": "meta", "script": { ...title page, options, revision sets, tags, beats, notes, character colors and voices... } }` |
 
-`base` is the paragraph's version when the writer made the edit. Each paragraph carries a version number that the host raises on every change to it.
+Screenplay paragraphs are short, so a changed paragraph is sent whole, with the sender's previous copy as `base`.
 
 ### Two people in the same paragraph
 
-If an edit arrives with an old `base`, the host shifts its `at` past the edits that came in since, in the same paragraph, and then applies it. For example: Ana inserts "slowly " at 9 while Ben deletes the word at 20 to 26. Ben's edit was made against the version before Ana's, so the host moves it from 20 to 27 and both changes survive. Two edits to the very same characters keep the one the host received second.
+The host compares three copies: `base`, its own current paragraph, and the sender's. If the two changes touch different characters, both are kept: Ana inserts "slow " in "The beam sweeps the water." while Ben adds "black " before "water", and the host makes "The slow beam sweeps the black water." If they touch the same characters, the change that reached the host last wins. The host then sends the resulting paragraph to everyone.
 
-This is a small form of operational transformation, limited to one paragraph's characters. It is enough because the host decides the order, and screenplay paragraphs are short. A full CRDT library (for example `yrs`) would also work, but it adds a large dependency and a second copy of the script in its own format, which then has to be kept in step with Slate's model, layout and revision marks.
+### Guests ahead of the host
 
-New paragraph ids come from each person's own range (`idBase` from `/live/join`), so two people adding paragraphs at once never pick the same id.
+A guest types faster than the host can answer, so the host's copy that comes back may lack the guest's newest letters. Each change a guest sends carries a number, and the host sends that number back with the result. The guest keeps the host's script as it last heard it, plus the changes the host hasn't confirmed yet, and replays those on top of every message from the host. That way nothing the guest typed is ever taken for a deletion.
+
+New paragraph ids come from each person's own range (`id_base` from `/live/join`, a million ids apart, above every id already in the script), so two people adding paragraphs at once never pick the same id.
 
 ### Undo
 
-Each person's undo list holds only their own changes. Undo sends the opposite change (re-insert the removed text, remove the added paragraph) through the host like any other change, shifted past whatever co-writers did since. If a co-writer has since removed the paragraph, the undo is skipped with a note in the status bar.
+Each person's undo list holds only their own steps. Every co-writer's change is also applied to the copies the undo list keeps, so Ctrl+Z puts back your own earlier text while keeping what others wrote since; the result is shared like any other change.
 
 ### Revision marks
 
@@ -83,14 +84,14 @@ Marks stay with the writer who made the change. The writer's Slate works out the
 
 ### Presence and chat
 
-- **Presence** is `{ "t": "presence", "block": 418, "at": 12, "anchor": [418, 4], "scene": 37, "view": "script" }`, sent at most ten times a second while the caret moves. It isn't kept in the log: a guest that reconnects gets everyone's latest presence, not the history.
-- **Chat** is `{ "t": "chat", "text": "Cut the gull?" }`. The host keeps the last 4,000 lines and sends them to anyone who joins.
+- **Presence** is `{ "t": "presence", "from": "guest-1", "caret": { "block": 418, "offset": 12 }, "anchor": { "block": 418, "offset": 4 } }`, sent at most ten times a second while the caret moves, and not kept in the host's log.
+- **Chat** is `{ "t": "chat", "from": "guest-1", "text": "Cut the gull?" }`. It reaches everyone in the session at the time; someone who joins later doesn't see earlier lines.
 
 ### Joining, saving and reconnecting
 
 - **Joining**: the guest's own draft is set aside, unsaved changes included, and comes back when they leave. Nothing asks them to save first.
 - **Saving**: only the host saves; see [Guests cannot save](#guests-cannot-save). The host's five-minute versions include everyone's changes.
-- **Reconnecting**: a guest who loses the connection keeps writing. Their changes wait and are sent when the link is back, each with its `base` so the host can shift it. After two minutes away, the guest reloads the host's script, and changes they made while away are lost; Slate says how many.
+- **Reconnecting**: a guest who loses the connection keeps writing. Their changes wait and are sent when the link is back, and the guest catches up on what the host sent meanwhile; a guest who missed more than the host's last 4,000 messages gets the whole script again. After two minutes without the host, the guest leaves the session and their own script comes back.
 - **Host leaves**: guests are told, the shared script closes, and their own draft comes back. The host can start the session again with the same room name or address.
 
 ## Telling Slate and Forge3D apart
@@ -137,7 +138,7 @@ Same live server and messages as through Huddle; only the way in differs.
 
 ## How it would be built in Slate
 
-- A `live` module in `crates/slate-app` with: the host's local server (`tiny_http`), the Huddle link (WebSocket through `tungstenite`, with the same small Socket.IO framing Forge3D writes itself), the guest's event stream, and the browser sign-in listener. The token goes in Windows Credential Manager through the `keyring` crate.
+- A `live` module in `crates/slate-app` with: the host's local server (a small HTTP server on Rust's own sockets), the Huddle link (WebSocket through `tungstenite`, with the same small Socket.IO framing Forge3D writes itself), the guest's event stream, and the browser sign-in listener. The token goes in Windows Credential Manager through the `keyring` crate.
 - Changes are applied by a new `Editor::apply(change)`, and the editor produces changes for every local edit. Undo and redo move to change lists.
 - Presence drawing in `view.rs` (colored carets and name tags), and the Live session window and Chat tab in `main.rs`.
 - Tests run two `Editor`s through a host in memory: concurrent edits in one paragraph, adding and removing paragraphs on both sides, undo after a co-writer's change, reconnecting with missed changes, and joining a script with revision marks.

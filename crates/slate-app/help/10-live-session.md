@@ -1,0 +1,44 @@
+# Live session
+
+Write the same script with co-writers at the same time, each on their own computer on the office network.
+
+## Hosting
+
+1. Open the script, then **File > Live session**.
+2. Check **Your name**, then press **Start hosting**.
+3. Give your co-writers the **Address** and the eight-digit **Code**. Each has a **Copy** button.
+
+The first time, Windows may ask whether to let Slate through the firewall. Allow it on private networks, or nobody can join.
+
+Tick **Guests can only watch** for a table read or a review: guests see every change as you make it but cannot type.
+
+## Joining
+
+1. **File > Live session**.
+2. Type the host's **Address** and **Code**, and press **Join**.
+
+Your own script is set aside while you are a guest, unsaved changes included, and comes back when you leave.
+
+## Writing together
+
+- Everyone's typing, new paragraphs, elements, styles, notes, revision marks and script settings reach the others within a moment.
+- Each person has a color. Their caret shows on the page in that color, with their name for a few seconds after it moves, and a dot in the Navigator shows which scene they are in.
+- **Undo is your own.** Ctrl+Z takes back your last change, not a co-writer's.
+- If two people change the same words at the same moment, the change that reaches the host last is kept.
+- **Follow** next to a name in the Live session window keeps your view on that person's caret. **Following** stops it.
+- The **Chat** tab beside Script notes sends a message to everyone in the session.
+- The status bar shows **Live** and how many people are in the session; click it to open the Live session window.
+
+## Only the host saves
+
+Guests cannot save, export, print or keep versions of the shared script. The host's file is the only copy, and the host's five-minute versions include everyone's changes. New and Open are turned off for everyone until the session ends.
+
+## Dropped connections and ending
+
+- If a guest's connection drops, Slate reconnects by itself for up to two minutes and catches up on what was missed.
+- A guest who missed a great deal while away gets the host's whole script again.
+- The host presses **End session**; a guest presses **Leave**. Either way, a guest's own script comes back.
+
+## Working over the internet
+
+Live sessions work on the office network. Sessions through Huddle, for co-writers elsewhere, are planned.

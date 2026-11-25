@@ -4,6 +4,7 @@ All notable changes to Slate are recorded here.
 
 ## Unreleased
 
+- Live session on the local network (File > Live session): one writer hosts and others join with the address and an eight-digit code. Everyone's changes appear on every computer, co-writers' carets show in their color with their name, the Navigator shows who is in which scene, Follow keeps your view on someone, and a Chat tab sits beside Script notes. Undo is your own. Guests cannot save, export or print, and their own script comes back when they leave. The host can make guests watch only.
 - While Mark changes is on, deleted words and paragraphs stay on screen crossed out in the revision color, and View > Deleted text hides them. Printed pages and exports leave them out, and lines that only lost words still get their revision asterisk. Clear marks removes them.
 - Revision marks no longer color the character beside a deletion.
 - Accessibility: F6 moves between the page and the rest of the window, and the button that has keyboard focus is outlined in the accent color. Screen readers name every ribbon button. Faded text, the Teal accent and revision colors on screen meet the WCAG AA contrast ratio in light and dark mode.

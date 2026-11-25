@@ -663,6 +663,59 @@ impl Editor {
         self.baseline = Some((self.revision, self.script.blocks.clone()));
     }
 
+    /// Applies co-writers' changes. The caret stays where it was in the text, undo keeps only this
+    /// writer's own steps, and the changes are not marked as this writer's revisions.
+    pub fn apply_remote(&mut self, changes: Vec<slate_core::sync::Change>) {
+        if changes.is_empty() {
+            return;
+        }
+        let place = |script: &Script, at: Pos| script.blocks.get(at.block).map(|block| (block.id, block.text.clone(), at.offset, at.block));
+        let (caret, anchor) = (place(&self.script, self.caret), self.anchor.and_then(|anchor| place(&self.script, anchor)));
+        for change in changes {
+            for (script, _) in self.undo.iter_mut().chain(self.redo.iter_mut()) {
+                slate_core::sync::apply(script, change.clone());
+            }
+            slate_core::sync::apply(&mut self.script, change);
+        }
+        let find = |script: &Script, (id, text, offset, index): (u32, String, usize, usize)| match script.blocks.iter().position(|block| block.id == id) {
+            Some(block) => Pos { block, offset: slate_core::sync::moved(&text, &script.blocks[block].text, offset) },
+            None => Pos { block: index.min(script.blocks.len() - 1), offset: 0 },
+        };
+        self.caret = caret.map_or(Pos::default(), |caret| find(&self.script, caret));
+        self.anchor = anchor.map(|anchor| find(&self.script, anchor));
+        self.revision += 1;
+        if self.baseline.is_some() {
+            self.baseline = Some((self.revision, self.script.blocks.clone()));
+        }
+    }
+
+    /// Puts back `script` in place of whatever was typed, for a guest who may only watch.
+    pub fn replace_script(&mut self, script: Script) {
+        self.script = script;
+        let last = self.script.blocks.len().saturating_sub(1);
+        let clamp = |at: Pos, script: &Script| {
+            let block = at.block.min(last);
+            Pos { block, offset: at.offset.min(script.blocks.get(block).map_or(0, Block::len)) }
+        };
+        self.caret = clamp(self.caret, &self.script);
+        self.anchor = self.anchor.map(|anchor| clamp(anchor, &self.script));
+        self.undo.clear();
+        self.redo.clear();
+        self.revision += 1;
+    }
+
+    /// Gives new paragraphs ids from this writer's own range, so two writers adding paragraphs at once never pick the same id.
+    pub fn claim_ids(&mut self, next: &mut u32) {
+        let mut seen = std::collections::HashSet::new();
+        for block in &mut self.script.blocks {
+            if block.id == 0 || !seen.insert(block.id) {
+                block.id = *next;
+                seen.insert(*next);
+                *next += 1;
+            }
+        }
+    }
+
     pub fn insert_symbol(&mut self, symbol: &str) {
         self.insert(symbol);
         self.run = None;
@@ -1008,6 +1061,26 @@ mod tests {
         assert_eq!(block.text, "Waves hammer the rocks below.");
         assert_eq!(marked, " below.");
         assert_eq!(deletions(&editor, 0), vec![(22, " far below.".to_string())]);
+    }
+
+    #[test]
+    fn co_writers_changes_keep_the_caret_and_stay_out_of_undo() {
+        use slate_core::sync::Change;
+        let mut editor = Editor::new(Script { blocks: vec![Block { id: 1, ..Block::new(ACTION, "One two.") }], ..Script::default() });
+        editor.set_caret(Pos { block: 0, offset: 7 }, false);
+        editor.insert(" three");
+        let known = Block { id: 1, ..Block::new(ACTION, "One two.") };
+        let theirs = Block { id: 1, ..Block::new(ACTION, "Zero one two.") };
+        editor.apply_remote(vec![Change::Paragraph { block: theirs, base: Some(known) }, Change::Insert { after: Some(1), blocks: vec![Block { id: 50, ..Block::new(ACTION, "Ben's line.") }] }]);
+        assert_eq!(kinds(&editor), vec![pair(ACTION, "Zero one two three."), pair(ACTION, "Ben's line.")]);
+        assert_eq!(editor.caret, Pos { block: 0, offset: 18 });
+        editor.undo();
+        assert_eq!(kinds(&editor), vec![pair(ACTION, "Zero one two."), pair(ACTION, "Ben's line.")]);
+        let mut next = 7000;
+        editor.set_caret(Pos { block: 1, offset: 11 }, false);
+        editor.enter();
+        editor.claim_ids(&mut next);
+        assert_eq!(editor.script.blocks.iter().map(|block| block.id).collect::<Vec<_>>(), vec![1, 50, 7000]);
     }
 
     #[test]

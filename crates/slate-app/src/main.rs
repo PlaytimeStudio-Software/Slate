@@ -4,6 +4,7 @@ mod editor;
 mod files;
 mod help;
 mod icons;
+mod live;
 mod log;
 mod speech;
 mod spelling;
@@ -107,6 +108,7 @@ enum Modal {
     Help,
     Updates,
     Appearance,
+    Live,
     License,
     Notices,
     TitlePage,
@@ -166,7 +168,24 @@ struct App {
     updater: update::Updater,
     update_hidden: bool,
     help_topic: usize,
+    live: Option<live::Session>,
+    own_draft: Option<(Editor, Option<PathBuf>, u64)>,
+    joining: Option<std::thread::JoinHandle<Result<(live::Session, Script), String>>>,
+    live_code: String,
+    live_view_only: bool,
+    live_error: Option<String>,
+    chat: String,
+    chatting: bool,
+    follow: Option<(String, Option<live::Spot>)>,
 }
+
+const PEOPLE: [u32; 8] = [0x2f80ed, 0xe0603a, 0x27a372, 0x9b51e0, 0xc98a00, 0xe84393, 0x0097b2, 0x6f8a1f];
+
+fn person_color(index: usize) -> Color32 {
+    rgb(PEOPLE[index % PEOPLE.len()])
+}
+
+const GUESTS_CANNOT_SAVE: &str = "Only the host can save during a live session.";
 
 fn rgb(hex: u32) -> Color32 {
     Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
@@ -424,6 +443,15 @@ impl App {
             updater: update::Updater::default(),
             update_hidden: false,
             help_topic: 0,
+            live: None,
+            own_draft: None,
+            joining: None,
+            live_code: String::new(),
+            live_view_only: false,
+            live_error: None,
+            chat: String::new(),
+            chatting: false,
+            follow: None,
         };
         spelling::load_in_background();
         if let Some(path) = argument {
@@ -444,6 +472,78 @@ impl App {
         }
     }
 
+    fn guest(&self) -> bool {
+        self.live.as_ref().is_some_and(|live| !live.is_host())
+    }
+
+    fn leave_live(&mut self, ui: &egui::Ui, why: Option<String>) {
+        let Some(session) = self.live.take() else { return };
+        let host = session.is_host();
+        session.end();
+        if let Some((editor, path, saved)) = self.own_draft.take() {
+            self.editor = editor;
+            self.path = path;
+            self.saved = saved;
+            self.pages.layout.invalidate();
+        }
+        self.follow = None;
+        self.chatting = false;
+        self.pages.others.clear();
+        self.pages.read_only = false;
+        self.say(ui, why.unwrap_or_else(|| if host { "The live session ended.".into() } else { "You left the live session.".into() }));
+    }
+
+    fn live_frame(&mut self, ui: &egui::Ui) {
+        if self.joining.as_ref().is_some_and(std::thread::JoinHandle::is_finished) {
+            match self.joining.take().map(std::thread::JoinHandle::join) {
+                Some(Ok(Ok((session, script)))) => {
+                    let own = std::mem::replace(&mut self.editor, Editor::new(script));
+                    self.pages.layout.invalidate();
+                    self.own_draft = Some((own, self.path.take(), self.saved));
+                    self.saved = self.editor.revision;
+                    self.live = Some(session);
+                    self.live_error = None;
+                    self.live_code.clear();
+                    self.modal = Modal::None;
+                    self.pages.focus = true;
+                    self.say(ui, "You joined the live session.");
+                }
+                Some(Ok(Err(error))) => self.live_error = Some(error),
+                _ => self.live_error = Some("Joining stopped unexpectedly.".into()),
+            }
+        }
+        let Some(session) = &mut self.live else { return };
+        match session.update(&mut self.editor) {
+            Some(live::Event::Ended(why)) => return self.leave_live(ui, Some(why)),
+            Some(live::Event::Notice(text)) => {
+                self.pages.layout.invalidate();
+                self.say(ui, text);
+            }
+            None => {}
+        }
+        let session = self.live.as_ref().expect("checked above");
+        self.pages.read_only = !session.can_edit();
+        self.pages.others = session
+            .presence
+            .iter()
+            .filter_map(|(id, (caret, anchor, moved))| {
+                let person = session.person(id)?;
+                let named = moved.elapsed() < live::NAME_SHOWN || self.follow.as_ref().is_some_and(|(followed, _)| followed == id);
+                Some(view::Other { caret: live::locate(&self.editor.script, *caret)?, anchor: anchor.and_then(|anchor| live::locate(&self.editor.script, anchor)), color: person_color(person.color), name: person.name.clone(), named })
+            })
+            .collect();
+        if let Some((id, seen)) = &mut self.follow {
+            match session.presence.get(id.as_str()) {
+                Some((caret, _, _)) if *seen != Some(*caret) => {
+                    *seen = Some(*caret);
+                    self.pages.follow = live::locate(&self.editor.script, *caret);
+                }
+                None if session.person(id).is_none() => self.follow = None,
+                _ => {}
+            }
+        }
+    }
+
     fn dirty(&self) -> bool {
         self.saved != self.editor.revision
     }
@@ -454,6 +554,7 @@ impl App {
 
     fn load(&mut self, script: Script, path: Option<PathBuf>) {
         self.editor = Editor::new(script);
+        self.pages.layout.invalidate();
         self.path = path;
         self.saved = self.editor.revision;
         self.stored = None;
@@ -476,6 +577,10 @@ impl App {
     }
 
     fn start(&mut self, ui: &egui::Ui, pending: Pending) {
+        if self.live.is_some() {
+            self.modal = Modal::None;
+            return self.say(ui, "Leave the live session before opening or starting another script.");
+        }
         if self.dirty() && self.modal != Modal::Discard(pending.clone()) {
             self.modal = Modal::Discard(pending);
             return;
@@ -493,6 +598,9 @@ impl App {
     }
 
     fn save(&mut self, ui: &egui::Ui, choose: bool) {
+        if self.guest() {
+            return self.say(ui, GUESTS_CANNOT_SAVE);
+        }
         let path = if choose { None } else { self.path.clone() };
         let Some(path) = path.or_else(|| files::pick_save(&self.editor.script.title, "Slate script", "slate")) else { return };
         match std::fs::write(&path, self.editor.script.to_json()) {
@@ -588,7 +696,7 @@ impl App {
                 if icons::small(ui, Icon::Dark, "Dark mode", dark, true).clicked() {
                     self.settings.appearance = if dark { Appearance::Light } else { Appearance::Dark };
                 }
-                let state = if self.dirty() { "Unsaved changes" } else if self.path.is_some() { "Saved" } else { "Not saved to a file" };
+                let state = if self.guest() { "In the host's live session" } else if self.dirty() { "Unsaved changes" } else if self.path.is_some() { "Saved" } else { "Not saved to a file" };
                 ui.label(RichText::new(state).weak().size(12.0));
                 ui.with_layout(Layout::centered_and_justified(egui::Direction::LeftToRight), |ui| {
                     let mut title = self.editor.script.title.clone();
@@ -617,6 +725,10 @@ impl App {
     }
 
     fn act(&mut self, ui: &egui::Ui, action: Action) {
+        let saves = matches!(action, Action::Save | Action::SaveAs | Action::Export(..) | Action::Print | Action::Show(Modal::Versions));
+        if saves && self.guest() {
+            return self.say(ui, GUESTS_CANNOT_SAVE);
+        }
         self.pages.focus = !matches!(action, Action::Show(_) | Action::TitlePage | Action::Navigator | Action::Notes | Action::Dark | Action::Find | Action::ErrorLog | Action::Mode(_) | Action::Split | Action::Compare | Action::Print | Action::Export("PDF", _));
         match action {
             Action::New => self.modal = Modal::Templates,
@@ -720,13 +832,14 @@ impl App {
 
     fn ribbon(&mut self, ui: &mut egui::Ui) {
         let mut chosen = None;
+        let guest = self.guest();
         let selection = self.editor.selection().is_some();
         let kinds = self.editor.script.kinds();
         let dialogue = self.editor.block().kind == DIALOGUE;
         let file = [
             (Icon::New, "New", Action::New, false, true),
             (Icon::Open, "Open", Action::Open, false, true),
-            (Icon::Save, "Save", Action::Save, false, true),
+            (Icon::Save, "Save", Action::Save, false, !guest),
         ];
         let panels = [
             (Icon::Navigator, "Navigator", Action::Navigator, self.settings.navigator, true),
@@ -758,20 +871,21 @@ impl App {
             "File" => {
                 group(ui, "Script", |ui| {
                     pick(ui, &mut chosen, &file);
-                    pick(ui, &mut chosen, &[(Icon::SaveAs, "Save as", Action::SaveAs, false, true)]);
+                    pick(ui, &mut chosen, &[(Icon::SaveAs, "Save as", Action::SaveAs, false, !guest)]);
                 });
                 group(ui, "Export", |ui| pick(ui, &mut chosen, &[
-                    (Icon::Export, "Final Draft", Action::Export("Final Draft", "fdx"), false, true),
-                    (Icon::Export, "Fountain", Action::Export("Fountain", "fountain"), false, true),
-                    (Icon::Export, "Plain text", Action::Export("Plain text", "txt"), false, true),
-                    (Icon::Export, "Rich text", Action::Export("Rich text", "rtf"), false, true),
-                    (Icon::Pdf, "PDF", Action::Export("PDF", "pdf"), false, true),
+                    (Icon::Export, "Final Draft", Action::Export("Final Draft", "fdx"), false, !guest),
+                    (Icon::Export, "Fountain", Action::Export("Fountain", "fountain"), false, !guest),
+                    (Icon::Export, "Plain text", Action::Export("Plain text", "txt"), false, !guest),
+                    (Icon::Export, "Rich text", Action::Export("Rich text", "rtf"), false, !guest),
+                    (Icon::Pdf, "PDF", Action::Export("PDF", "pdf"), false, !guest),
                 ]));
-                group(ui, "Print", |ui| pick(ui, &mut chosen, &[(Icon::Pdf, "Print", Action::Print, false, true)]));
+                group(ui, "Print", |ui| pick(ui, &mut chosen, &[(Icon::Pdf, "Print", Action::Print, false, !guest)]));
+                group(ui, "Together", |ui| pick(ui, &mut chosen, &[(Icon::Characters, "Live session", Action::Show(Modal::Live), self.live.is_some(), true)]));
                 group(ui, "Setup", |ui| pick(ui, &mut chosen, &[
                     (Icon::TitlePage, "Title page", Action::TitlePage, false, true),
                     (Icon::Options, "Page setup", Action::Show(Modal::PageSetup), false, true),
-                    (Icon::Undo, "Versions", Action::Show(Modal::Versions), false, true),
+                    (Icon::Undo, "Versions", Action::Show(Modal::Versions), false, !guest),
                 ]));
             }
             "Edit" => {
@@ -910,7 +1024,12 @@ impl App {
                 let state = if self.editor.script.blocks[scene.index].omitted { "Omitted".to_string() } else { format!("Scene {} · {length}", scene.number) };
                 let label = format!("{number}  {}\n      {state}", scene.title);
                 let button = egui::Button::selectable(current == Some(scene.index), RichText::new(label).size(12.0)).wrap();
-                if ui.with_layout(Layout::top_down_justified(Align::Min), |ui| ui.add(button)).inner.clicked() {
+                let response = ui.with_layout(Layout::top_down_justified(Align::Min), |ui| ui.add(button)).inner;
+                let here: Vec<Color32> = self.pages.others.iter().filter(|other| other.caret.block >= scene.index && other.caret.block < scene.end).map(|other| other.color).collect();
+                for (index, color) in here.iter().enumerate() {
+                    ui.painter().circle_filled(egui::pos2(response.rect.right() - 9.0 - index as f32 * 11.0, response.rect.top() + 10.0), 4.0, *color);
+                }
+                if response.clicked() {
                     self.editor.set_caret(Pos { block: scene.index, offset: 0 }, false);
                     self.pages.reveal = true;
                     self.pages.focus = true;
@@ -946,7 +1065,17 @@ impl App {
 
     fn notes(&mut self, ui: &mut egui::Ui) {
         ui.add_space(8.0);
-        ui.strong("Script notes");
+        if self.live.is_some() {
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.chatting, false, "Script notes");
+                ui.selectable_value(&mut self.chatting, true, "Chat");
+            });
+            if self.chatting {
+                return self.chat(ui);
+            }
+        } else {
+            ui.strong("Script notes");
+        }
         ui.add_space(4.0);
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             let current = self.editor.caret.block;
@@ -997,6 +1126,27 @@ impl App {
         });
     }
 
+    fn chat(&mut self, ui: &mut egui::Ui) {
+        let Some(session) = &mut self.live else { return };
+        let height = ui.available_height() - 44.0;
+        egui::ScrollArea::vertical().max_height(height).auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
+            if session.chat.is_empty() {
+                ui.weak("Messages to everyone in the session appear here.");
+            }
+            for line in &session.chat {
+                let (name, color) = session.person(&line.from).map_or(("Someone".to_string(), ui.visuals().weak_text_color()), |person| (person.name.clone(), person_color(person.color)));
+                ui.label(RichText::new(name).color(color).strong().size(12.5));
+                ui.add(egui::Label::new(&line.text).wrap());
+                ui.add_space(4.0);
+            }
+        });
+        let field = ui.add(egui::TextEdit::singleline(&mut self.chat).hint_text("Message everyone...").desired_width(f32::INFINITY));
+        if field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
+            session.say(&std::mem::take(&mut self.chat));
+            field.request_focus();
+        }
+    }
+
     fn status(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             let script = &self.editor.script;
@@ -1009,6 +1159,12 @@ impl App {
                 let now = ui.input(|input| input.time);
                 ui.label(format!("Sprint {} · {}", clock(end - now), counted(self.editor.script.word_count().saturating_sub(start), "word")));
                 ui.ctx().request_repaint_after_secs(1.0);
+            }
+            if let Some(session) = &self.live {
+                let text = session.status.clone().unwrap_or_else(|| format!("Live · {}{}", counted(session.people.len(), "person").replace("persons", "people"), if session.can_edit() { "" } else { " · watching" }));
+                if ui.link(RichText::new(text).size(12.5)).on_hover_text("Open Live session").clicked() {
+                    self.modal = Modal::Live;
+                }
             }
             if let Some((text, _)) = &self.message {
                 ui.label(text);
@@ -1206,6 +1362,142 @@ impl App {
                     next = Some((Modal::None, None));
                 }
                 self.settings = settings;
+            }
+            Modal::Live => {
+                let mut start = false;
+                let mut join = false;
+                let mut end = false;
+                let mut follow = None;
+                let joining = self.joining.is_some();
+                let mut name = self.settings.live_name.clone();
+                let mut address = self.settings.live_address.clone();
+                let mut view_only = self.live_view_only;
+                if dialog(ui.ctx(), modal_window("Live session"), "Live session", |ui| {
+                    ui.set_width(460.0);
+                    match &self.live {
+                        None => {
+                            ui.horizontal(|ui| {
+                                ui.label("Your name");
+                                ui.add(egui::TextEdit::singleline(&mut name).desired_width(240.0));
+                            });
+                            ui.add_space(6.0);
+                            ui.label(RichText::new("Host this script").strong());
+                            ui.weak("Co-writers on this network join with your computer's address and a code. Only you can save.");
+                            ui.checkbox(&mut view_only, "Guests can only watch");
+                            start = primary(ui, "Start hosting").clicked();
+                            ui.add_space(8.0);
+                            ui.separator();
+                            ui.label(RichText::new("Join a co-writer").strong());
+                            egui::Grid::new("join").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
+                                ui.label("Address");
+                                ui.add(egui::TextEdit::singleline(&mut address).hint_text("192.168.1.20").desired_width(240.0));
+                                ui.end_row();
+                                ui.label("Code");
+                                ui.add(egui::TextEdit::singleline(&mut self.live_code).hint_text("8 digits").desired_width(120.0));
+                                ui.end_row();
+                            });
+                            ui.weak("Your own script is set aside while you are a guest and comes back when you leave.");
+                            ui.horizontal(|ui| {
+                                join = ui.add_enabled(!joining, egui::Button::new("Join")).clicked();
+                                if joining {
+                                    ui.spinner();
+                                    ui.weak("Joining...");
+                                }
+                            });
+                        }
+                        Some(session) => {
+                            match &session.role {
+                                live::Role::Host(host) => {
+                                    ui.label("You are hosting. Give your co-writers the address and code:");
+                                    egui::Grid::new("hosting").num_columns(3).spacing([12.0, 8.0]).show(ui, |ui| {
+                                        for found in &host.addresses {
+                                            ui.label("Address");
+                                            ui.monospace(found);
+                                            if ui.small_button("Copy").clicked() {
+                                                ui.ctx().copy_text(found.clone());
+                                            }
+                                            ui.end_row();
+                                        }
+                                        ui.label("Code");
+                                        ui.monospace(&host.code);
+                                        if ui.small_button("Copy").clicked() {
+                                            ui.ctx().copy_text(host.code.clone());
+                                        }
+                                        ui.end_row();
+                                    });
+                                    let mut watching = session.view_only;
+                                    if ui.checkbox(&mut watching, "Guests can only watch").changed() {
+                                        host.set_view_only(watching);
+                                    }
+                                    ui.weak("Windows may ask whether to let Slate through the firewall the first time; allow it on private networks.");
+                                }
+                                live::Role::Guest(guest) => {
+                                    ui.label(format!("You joined the session at {}.", guest.address));
+                                    if !session.can_edit() {
+                                        ui.weak("The host has made this a session where guests only watch.");
+                                    }
+                                    ui.weak("Only the host can save. Leaving brings back your own script.");
+                                }
+                            }
+                            if let Some(status) = &session.status {
+                                ui.colored_label(ui.visuals().warn_fg_color, status);
+                            }
+                            ui.add_space(4.0);
+                            ui.label(RichText::new("People").strong());
+                            for person in &session.people {
+                                ui.horizontal(|ui| {
+                                    let (dot, _) = ui.allocate_exact_size(Vec2::splat(14.0), egui::Sense::hover());
+                                    ui.painter().circle_filled(dot.center(), 5.0, person_color(person.color));
+                                    let mut label = person.name.clone();
+                                    if person.id == session.me.id {
+                                        label.push_str(" (you)");
+                                    } else if person.host {
+                                        label.push_str(" (host)");
+                                    }
+                                    ui.label(label);
+                                    if person.id != session.me.id {
+                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                            let following = self.follow.as_ref().is_some_and(|(id, _)| *id == person.id);
+                                            if ui.selectable_label(following, if following { "Following" } else { "Follow" }).clicked() {
+                                                follow = Some(if following { None } else { Some(person.id.clone()) });
+                                            }
+                                        });
+                                    }
+                                });
+                            }
+                            ui.add_space(6.0);
+                            end = ui.button(if session.is_host() { "End session" } else { "Leave" }).clicked();
+                        }
+                    }
+                    if let Some(error) = &self.live_error {
+                        ui.colored_label(ui.visuals().error_fg_color, error);
+                    }
+                }) {
+                    next = Some((Modal::None, None));
+                }
+                self.settings.live_name = name.clone();
+                self.settings.live_address = address.clone();
+                self.live_view_only = view_only;
+                if let Some(choice) = follow {
+                    self.follow = choice.map(|id| (id, None));
+                }
+                if start {
+                    match live::Session::host(ui.ctx(), &mut self.editor, &name, view_only) {
+                        Ok(session) => {
+                            self.live = Some(session);
+                            self.live_error = None;
+                        }
+                        Err(error) => self.live_error = Some(error),
+                    }
+                }
+                if join && !joining {
+                    self.live_error = None;
+                    let (context, code) = (ui.ctx().clone(), self.live_code.clone());
+                    self.joining = Some(std::thread::spawn(move || live::Session::join(&context, &address, &code, &name)));
+                }
+                if end {
+                    self.leave_live(ui, None);
+                }
             }
             Modal::Updates => {
                 let state = self.updater.state();
@@ -2156,6 +2448,9 @@ impl App {
     }
 
     fn keep_version(&mut self, now: f64, force: bool) {
+        if self.guest() {
+            return;
+        }
         if self.versioned == self.editor.revision || (!force && now - self.versioned_at < 300.0) {
             return;
         }
@@ -2165,6 +2460,9 @@ impl App {
     }
 
     fn store(&mut self) {
+        if self.guest() {
+            return;
+        }
         if self.stored == Some(self.editor.revision) {
             return;
         }
@@ -2212,6 +2510,7 @@ impl eframe::App for App {
             }
         }
 
+        self.live_frame(ui);
         self.editor.track_revisions();
         self.pages.layout.refresh(&self.editor);
         if self.focus {
@@ -2260,6 +2559,14 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if let Some(session) = self.live.take() {
+            session.end();
+        }
+        if let Some((editor, path, saved)) = self.own_draft.take() {
+            self.editor = editor;
+            self.path = path;
+            self.saved = saved;
+        }
         self.keep_version(f64::MAX, true);
         Session { script: self.editor.script.clone(), path: self.path.clone(), dirty: self.dirty() }.save();
         self.settings.save();

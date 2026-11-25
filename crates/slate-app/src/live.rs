@@ -1,0 +1,1014 @@
+//! Live sessions on the local network: one writer hosts, the others join with the host's address and code.
+//!
+//! The host runs a small HTTP server with four routes, the same ones Forge3D's Live Session uses, so the
+//! Huddle relay can carry them later: `POST /live/join`, `GET /live/events` (a stream of server-sent
+//! events), `POST /live/send` and `POST /live/leave`. The host's copy of the script is the master: every
+//! change goes through it, in one order, and comes back to everyone.
+
+use crate::editor::{Editor, Pos};
+use eframe::egui;
+use serde::{Deserialize, Serialize};
+use slate_core::sync::{self, Change};
+use slate_core::Script;
+use std::collections::{HashMap, VecDeque};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+pub const PORT: u16 = 7448;
+const APP: &str = "slate";
+const ID_SPACE: u32 = 1_000_000;
+const KEEP_MESSAGES: usize = 4000;
+const MAX_BODY: usize = 64 * 1024 * 1024;
+const AWAY: Duration = Duration::from_secs(120);
+const KEEP_ALIVE: Duration = Duration::from_secs(15);
+const PRESENCE_EVERY: Duration = Duration::from_millis(100);
+const FREE_TRIES: u32 = 5;
+/// How long a co-writer's name stays beside their caret after it moves.
+pub const NAME_SHOWN: Duration = Duration::from_secs(3);
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Person {
+    pub id: String,
+    pub name: String,
+    pub color: usize,
+    pub host: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Spot {
+    pub block: u32,
+    pub offset: usize,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "lowercase")]
+pub enum Message {
+    /// `from` and `seq` let a guest recognize its own changes when the host sends them back.
+    Change { change: Change, from: String, seq: u64 },
+    Presence { from: String, caret: Spot, anchor: Option<Spot> },
+    Chat { from: String, text: String },
+    People { people: Vec<Person>, view_only: bool },
+    Snapshot { script: Box<Script> },
+    Ended,
+}
+
+pub struct Line {
+    pub from: String,
+    pub text: String,
+}
+
+pub enum Event {
+    /// The session is over; the text says why, for a guest.
+    Ended(String),
+    Notice(String),
+}
+
+fn random_bytes<const N: usize>() -> [u8; N] {
+    let mut bytes = [0; N];
+    getrandom::getrandom(&mut bytes).expect("the system can supply random numbers");
+    bytes
+}
+
+fn token() -> String {
+    random_bytes::<16>().iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn code() -> String {
+    format!("{:08}", u64::from_le_bytes(random_bytes::<8>()) % 100_000_000)
+}
+
+/// The addresses other computers on the network can reach this one at.
+pub fn addresses() -> Vec<String> {
+    let found = UdpSocket::bind(("0.0.0.0", 0)).and_then(|socket| {
+        socket.connect(("192.0.2.1", 9))?;
+        socket.local_addr()
+    });
+    match found {
+        Ok(address) if !address.ip().is_loopback() && !address.ip().is_unspecified() => vec![format!("{}:{PORT}", address.ip())],
+        _ => vec![format!("127.0.0.1:{PORT}")],
+    }
+}
+
+struct Peer {
+    person: Person,
+    token: String,
+    streams: usize,
+    seen: Instant,
+}
+
+struct Tries {
+    failed: u32,
+    locked_until: Option<Instant>,
+    lock: Duration,
+}
+
+struct Hub {
+    code: String,
+    view_only: bool,
+    host: Person,
+    peers: Vec<Peer>,
+    joined: u32,
+    id_base: u32,
+    log: VecDeque<(u64, String)>,
+    next: u64,
+    streams: Vec<(String, Sender<String>)>,
+    inbox: Vec<(String, Message)>,
+    snapshots: Vec<Sender<(String, u64)>>,
+    tries: HashMap<IpAddr, Tries>,
+    closed: bool,
+    context: egui::Context,
+}
+
+impl Hub {
+    fn people(&self) -> Vec<Person> {
+        std::iter::once(self.host.clone()).chain(self.peers.iter().map(|peer| peer.person.clone())).collect()
+    }
+
+    fn broadcast(&mut self, message: &Message, durable: bool) {
+        let json = serde_json::to_string(message).expect("live messages serialize");
+        let line = if durable {
+            self.next += 1;
+            self.log.push_back((self.next, json.clone()));
+            if self.log.len() > KEEP_MESSAGES {
+                self.log.pop_front();
+            }
+            format!("id: {}\ndata: {json}\n\n", self.next)
+        } else {
+            format!("data: {json}\n\n")
+        };
+        self.streams.retain(|(_, stream)| stream.send(line.clone()).is_ok());
+    }
+
+    fn announce(&mut self) {
+        let message = Message::People { people: self.people(), view_only: self.view_only };
+        self.broadcast(&message, false);
+    }
+
+    fn peer(&mut self, token: &str) -> Option<&mut Peer> {
+        self.peers.iter_mut().find(|peer| peer.token == token)
+    }
+}
+
+fn lock(hub: &Mutex<Hub>) -> MutexGuard<'_, Hub> {
+    hub.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+struct Request {
+    method: String,
+    path: String,
+    query: HashMap<String, String>,
+    body: Vec<u8>,
+}
+
+fn read_request(stream: &mut BufReader<TcpStream>) -> Option<Request> {
+    let mut first = String::new();
+    stream.read_line(&mut first).ok()?;
+    let mut parts = first.split_whitespace();
+    let (method, target) = (parts.next()?.to_string(), parts.next()?.to_string());
+    let mut length = 0;
+    loop {
+        let mut header = String::new();
+        stream.read_line(&mut header).ok()?;
+        let header = header.trim_end();
+        if header.is_empty() {
+            break;
+        }
+        if let Some((name, value)) = header.split_once(':') {
+            if name.eq_ignore_ascii_case("content-length") {
+                length = value.trim().parse().ok()?;
+            }
+        }
+    }
+    if length > MAX_BODY {
+        return None;
+    }
+    let mut body = vec![0; length];
+    stream.read_exact(&mut body).ok()?;
+    let (path, query) = target.split_once('?').unwrap_or((&target, ""));
+    let query = query.split('&').filter_map(|pair| pair.split_once('=')).map(|(key, value)| (key.to_string(), value.to_string())).collect();
+    Some(Request { method, path: path.to_string(), query, body })
+}
+
+fn respond(stream: &mut TcpStream, status: &str, body: &serde_json::Value) {
+    let body = body.to_string();
+    let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+}
+
+/// A writer hosting a session.
+pub struct Host {
+    hub: Arc<Mutex<Hub>>,
+    pub code: String,
+    pub addresses: Vec<String>,
+}
+
+impl Host {
+    fn start(context: &egui::Context, host: Person, id_base: u32, view_only: bool) -> Result<Self, String> {
+        let listener = TcpListener::bind(("0.0.0.0", PORT)).map_err(|error| match error.kind() {
+            std::io::ErrorKind::AddrInUse => format!("Another program, or another Slate, is already hosting on port {PORT}."),
+            _ => format!("Slate could not start hosting: {error}"),
+        })?;
+        listener.set_nonblocking(true).map_err(|error| error.to_string())?;
+        let code = code();
+        let hub = Arc::new(Mutex::new(Hub {
+            code: code.clone(),
+            view_only,
+            host,
+            peers: Vec::new(),
+            joined: 0,
+            id_base,
+            log: VecDeque::new(),
+            next: 0,
+            streams: Vec::new(),
+            inbox: Vec::new(),
+            snapshots: Vec::new(),
+            tries: HashMap::new(),
+            closed: false,
+            context: context.clone(),
+        }));
+        let shared = hub.clone();
+        std::thread::spawn(move || loop {
+            if lock(&shared).closed {
+                break;
+            }
+            match listener.accept() {
+                Ok((stream, address)) => {
+                    let hub = shared.clone();
+                    std::thread::spawn(move || serve(hub, stream, address));
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(100)),
+                Err(_) => std::thread::sleep(Duration::from_millis(100)),
+            }
+        });
+        Ok(Self { hub, code, addresses: addresses() })
+    }
+
+    pub fn set_view_only(&self, view_only: bool) {
+        let mut hub = lock(&self.hub);
+        if hub.view_only != view_only {
+            hub.view_only = view_only;
+            hub.announce();
+        }
+    }
+
+    fn stop(&self) {
+        let mut hub = lock(&self.hub);
+        hub.broadcast(&Message::Ended, true);
+        hub.closed = true;
+        hub.streams.clear();
+    }
+}
+
+fn serve(hub: Arc<Mutex<Hub>>, stream: TcpStream, address: SocketAddr) {
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
+    let _ = stream.set_nodelay(true);
+    let Ok(clone) = stream.try_clone() else { return };
+    let mut reader = BufReader::new(clone);
+    let mut stream = stream;
+    let Some(request) = read_request(&mut reader) else { return };
+    let json: serde_json::Value = serde_json::from_slice(&request.body).unwrap_or_default();
+    let text = |key: &str| json.get(key).and_then(serde_json::Value::as_str).unwrap_or_default().to_string();
+    match (request.method.as_str(), request.path.as_str()) {
+        ("POST", "/live/join") => join_route(&hub, &mut stream, address.ip(), &text),
+        ("GET", "/live/events") => events_route(&hub, stream, &request),
+        ("POST", "/live/send") => {
+            let mut guard = lock(&hub);
+            let hub = &mut *guard;
+            let view_only = hub.view_only;
+            let Some(peer) = hub.peer(&text("token")) else {
+                return respond(&mut stream, "401 Unauthorized", &serde_json::json!({ "error": "You are no longer in this session." }));
+            };
+            peer.seen = Instant::now();
+            let from = peer.person.id.clone();
+            let messages: Vec<Message> = json.get("messages").cloned().and_then(|value| serde_json::from_value(value).ok()).unwrap_or_default();
+            for message in messages {
+                let allowed = match &message {
+                    Message::Change { .. } => !view_only,
+                    Message::Presence { .. } | Message::Chat { .. } => true,
+                    _ => false,
+                };
+                if allowed {
+                    hub.inbox.push((from.clone(), message));
+                }
+            }
+            hub.context.request_repaint();
+            drop(guard);
+            respond(&mut stream, "200 OK", &serde_json::json!({}));
+        }
+        ("POST", "/live/leave") => {
+            let mut hub = lock(&hub);
+            let token = text("token");
+            hub.peers.retain(|peer| peer.token != token);
+            hub.announce();
+            hub.context.request_repaint();
+            drop(hub);
+            respond(&mut stream, "200 OK", &serde_json::json!({}));
+        }
+        _ => respond(&mut stream, "404 Not Found", &serde_json::json!({ "error": "Not found" })),
+    }
+}
+
+fn join_route(hub: &Mutex<Hub>, stream: &mut TcpStream, ip: IpAddr, text: &dyn Fn(&str) -> String) {
+    if text("app") != APP {
+        return respond(stream, "400 Bad Request", &serde_json::json!({ "error": "This is a Slate live session." }));
+    }
+    let snapshot = {
+        let mut hub = lock(hub);
+        let now = Instant::now();
+        let tries = hub.tries.entry(ip).or_insert(Tries { failed: 0, locked_until: None, lock: Duration::from_secs(30) });
+        if let Some(until) = tries.locked_until.filter(|until| *until > now) {
+            let wait = (until - now).as_secs() + 1;
+            return respond(stream, "429 Too Many Requests", &serde_json::json!({ "error": format!("Too many wrong codes. Try again in {wait} seconds.") }));
+        }
+        if text("code").trim() != hub.code {
+            let tries = hub.tries.get_mut(&ip).expect("added above");
+            tries.failed += 1;
+            if tries.failed >= FREE_TRIES {
+                tries.locked_until = Some(now + tries.lock);
+                tries.lock = (tries.lock * 2).min(Duration::from_secs(1800));
+            }
+            return respond(stream, "403 Forbidden", &serde_json::json!({ "error": "That code is not right." }));
+        }
+        hub.tries.remove(&ip);
+        let (sender, receiver) = mpsc::channel();
+        hub.snapshots.push(sender);
+        hub.context.request_repaint();
+        receiver
+    };
+    let Ok((script, at)) = snapshot.recv_timeout(Duration::from_secs(20)) else {
+        return respond(stream, "503 Service Unavailable", &serde_json::json!({ "error": "The host could not share the script. Try again." }));
+    };
+    let mut hub = lock(hub);
+    hub.joined += 1;
+    let number = hub.joined;
+    let name = Some(text("name").trim().to_string()).filter(|name| !name.is_empty()).unwrap_or_else(|| format!("Guest {number}"));
+    let person = Person { id: format!("guest-{number}"), name, color: number as usize, host: false };
+    let peer = Peer { person: person.clone(), token: token(), streams: 0, seen: Instant::now() };
+    let reply = serde_json::json!({
+        "app": APP,
+        "version": env!("CARGO_PKG_VERSION"),
+        "token": peer.token,
+        "me": person,
+        "id_base": hub.id_base + number * ID_SPACE,
+        "script": serde_json::from_str::<serde_json::Value>(&script).unwrap_or_default(),
+        "at": at,
+        "people": hub.people().into_iter().chain(std::iter::once(person.clone())).collect::<Vec<_>>(),
+        "view_only": hub.view_only,
+    });
+    hub.peers.push(peer);
+    hub.announce();
+    hub.context.request_repaint();
+    drop(hub);
+    respond(stream, "200 OK", &reply);
+}
+
+fn events_route(hub: &Mutex<Hub>, mut stream: TcpStream, request: &Request) {
+    let token = request.query.get("token").cloned().unwrap_or_default();
+    let since: Option<u64> = request.query.get("since").and_then(|since| since.parse().ok());
+    let (sender, receiver) = mpsc::channel::<String>();
+    let behind = {
+        let mut hub = lock(hub);
+        if hub.peer(&token).is_none() {
+            return respond(&mut stream, "401 Unauthorized", &serde_json::json!({ "error": "You are no longer in this session." }));
+        }
+        let oldest = hub.log.front().map_or(hub.next + 1, |(number, _)| *number);
+        !since.is_some_and(|since| since + 1 >= oldest)
+    };
+    // A guest that missed more than the host keeps gets the whole script again.
+    let mut from = since.unwrap_or(0);
+    if behind {
+        let (asked, answer) = mpsc::channel();
+        {
+            let hub = &mut *lock(hub);
+            hub.snapshots.push(asked);
+            hub.context.request_repaint();
+        }
+        let Ok((script, at)) = answer.recv_timeout(Duration::from_secs(20)) else {
+            return respond(&mut stream, "503 Service Unavailable", &serde_json::json!({ "error": "The host could not share the script." }));
+        };
+        let _ = sender.send(format!("data: {{\"t\":\"snapshot\",\"script\":{script}}}\n\n"));
+        from = at;
+    }
+    {
+        let mut hub = lock(hub);
+        for (number, json) in hub.log.iter().filter(|(number, _)| *number > from) {
+            let _ = sender.send(format!("id: {number}\ndata: {json}\n\n"));
+        }
+        let Some(peer) = hub.peer(&token) else { return };
+        peer.streams += 1;
+        peer.seen = Instant::now();
+        let id = peer.person.id.clone();
+        hub.streams.push((id, sender));
+        hub.announce();
+        hub.context.request_repaint();
+    }
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
+    let mut ok = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").is_ok();
+    while ok {
+        let chunk = match receiver.recv_timeout(KEEP_ALIVE) {
+            Ok(chunk) => chunk,
+            Err(RecvTimeoutError::Timeout) => ": keep\n\n".to_string(),
+            Err(RecvTimeoutError::Disconnected) => break,
+        };
+        ok = stream.write_all(chunk.as_bytes()).and_then(|()| stream.flush()).is_ok();
+    }
+    let mut hub = lock(hub);
+    if let Some(peer) = hub.peer(&token) {
+        peer.streams = peer.streams.saturating_sub(1);
+        peer.seen = Instant::now();
+    }
+}
+
+/// A minimal HTTP/1.0 request to the host, without any proxy, for the local network.
+fn call(address: &str, method: &str, path: &str, body: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let target = address.to_socket_addrs().map_err(|_| format!("Slate could not find {address}."))?.next().ok_or_else(|| format!("Slate could not find {address}."))?;
+    let mut stream = TcpStream::connect_timeout(&target, Duration::from_secs(8)).map_err(|_| format!("Nobody is hosting at {address}. Check the address, and that both computers are on the same network."))?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
+    let body = body.to_string();
+    write!(stream, "{method} {path} HTTP/1.0\r\nHost: {address}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()).map_err(|error| error.to_string())?;
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).map_err(|_| "The host stopped answering.".to_string())?;
+    let (head, body) = reply.split_once("\r\n\r\n").ok_or("The host sent a reply Slate could not read.")?;
+    let status: u16 = head.split_whitespace().nth(1).and_then(|status| status.parse().ok()).unwrap_or(0);
+    let json: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+    if status == 200 {
+        Ok(json)
+    } else {
+        Err(json.get("error").and_then(serde_json::Value::as_str).map_or_else(|| format!("The host answered {status}."), String::from))
+    }
+}
+
+enum Link {
+    Message(Message),
+    Reconnecting,
+    Connected,
+    Lost(String),
+}
+
+/// A writer who joined someone else's session.
+pub struct Guest {
+    pub address: String,
+    token: String,
+    outbox: Sender<Vec<Message>>,
+    inbox: Receiver<Link>,
+    stop: Arc<AtomicBool>,
+    stream: Arc<Mutex<Option<TcpStream>>>,
+}
+
+fn listen(address: String, token: String, mut last: u64, links: Sender<Link>, stop: Arc<AtomicBool>, current: Arc<Mutex<Option<TcpStream>>>, context: egui::Context) {
+    let mut down_since: Option<Instant> = None;
+    let mut attempt = 0u32;
+    while !stop.load(Ordering::Relaxed) {
+        let opened = address.to_socket_addrs().ok().and_then(|mut found| found.next()).and_then(|target| TcpStream::connect_timeout(&target, Duration::from_secs(8)).ok());
+        if let Some(mut stream) = opened {
+            let _ = stream.set_read_timeout(Some(KEEP_ALIVE * 3));
+            if let Ok(clone) = stream.try_clone() {
+                *current.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(clone);
+            }
+            let request = format!("GET /live/events?token={token}&since={last} HTTP/1.0\r\nHost: {address}\r\nAccept: text/event-stream\r\n\r\n");
+            if stream.write_all(request.as_bytes()).is_ok() {
+                let mut reader = BufReader::new(stream);
+                let mut status = String::new();
+                let _ = reader.read_line(&mut status);
+                if status.split_whitespace().nth(1) == Some("401") {
+                    let _ = links.send(Link::Lost("The host has ended your place in the session.".into()));
+                    context.request_repaint();
+                    return;
+                }
+                if status.split_whitespace().nth(1) == Some("200") {
+                    let mut line = String::new();
+                    while reader.read_line(&mut line).is_ok_and(|read| read > 0) && line.trim_end() != "" {
+                        line.clear();
+                    }
+                    down_since = None;
+                    attempt = 0;
+                    let _ = links.send(Link::Connected);
+                    context.request_repaint();
+                    let (mut id, mut data) = (None, String::new());
+                    loop {
+                        line.clear();
+                        if !reader.read_line(&mut line).is_ok_and(|read| read > 0) {
+                            break;
+                        }
+                        let text = line.trim_end_matches(['\r', '\n']);
+                        if let Some(value) = text.strip_prefix("id: ") {
+                            id = value.parse().ok();
+                        } else if let Some(value) = text.strip_prefix("data: ") {
+                            data.push_str(value);
+                        } else if text.is_empty() && !data.is_empty() {
+                            if let Some(number) = id.take() {
+                                last = number;
+                            }
+                            let link = serde_json::from_str(&data).ok().map(Link::Message);
+                            data.clear();
+                            if let Some(link) = link {
+                                if links.send(link).is_err() {
+                                    return;
+                                }
+                                context.request_repaint();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if stop.load(Ordering::Relaxed) {
+            return;
+        }
+        let since = *down_since.get_or_insert_with(Instant::now);
+        if since.elapsed() > AWAY {
+            let _ = links.send(Link::Lost("The connection to the host was lost.".into()));
+            context.request_repaint();
+            return;
+        }
+        let _ = links.send(Link::Reconnecting);
+        context.request_repaint();
+        std::thread::sleep(Duration::from_millis(500 * 2u64.pow(attempt.min(4))));
+        attempt += 1;
+    }
+}
+
+fn post(address: String, token: String, outbox: Receiver<Vec<Message>>, links: Sender<Link>, context: egui::Context) {
+    while let Ok(messages) = outbox.recv() {
+        let started = Instant::now();
+        let mut attempt = 0;
+        loop {
+            match call(&address, "POST", "/live/send", &serde_json::json!({ "token": token, "messages": messages })) {
+                Ok(_) => break,
+                Err(error) if error.contains("no longer in this session") => {
+                    let _ = links.send(Link::Lost(error));
+                    context.request_repaint();
+                    return;
+                }
+                Err(_) if started.elapsed() > AWAY => {
+                    let _ = links.send(Link::Lost("The host stopped answering.".into()));
+                    context.request_repaint();
+                    return;
+                }
+                Err(_) => {
+                    std::thread::sleep(Duration::from_millis(500 * 2u64.pow(attempt.min(4))));
+                    attempt += 1;
+                }
+            }
+        }
+    }
+}
+
+pub fn with_port(address: &str) -> String {
+    let address = address.trim().trim_start_matches("http://").trim_end_matches('/');
+    if address.rsplit_once(':').is_some_and(|(_, port)| port.parse::<u16>().is_ok()) { address.to_string() } else { format!("{address}:{PORT}") }
+}
+
+pub enum Role {
+    Host(Host),
+    Guest(Guest),
+}
+
+/// The live session as the rest of Slate sees it.
+pub struct Session {
+    pub role: Role,
+    pub me: Person,
+    pub people: Vec<Person>,
+    pub view_only: bool,
+    pub presence: HashMap<String, (Spot, Option<Spot>, Instant)>,
+    pub chat: Vec<Line>,
+    pub status: Option<String>,
+    /// The script as this writer last shared it, with any changes the host hasn't confirmed yet.
+    known: Script,
+    /// For a guest: the host's script as of the last message from it, and the changes sent since.
+    confirmed: Script,
+    pending: VecDeque<(u64, Change)>,
+    seq: u64,
+    next_id: u32,
+    sent: Option<u64>,
+    shared_caret: Option<(Spot, Option<Spot>)>,
+    presence_at: Instant,
+    context: egui::Context,
+}
+
+fn spot(script: &Script, at: Pos) -> Option<Spot> {
+    script.blocks.get(at.block).map(|block| Spot { block: block.id, offset: at.offset })
+}
+
+pub fn locate(script: &Script, spot: Spot) -> Option<Pos> {
+    let block = script.blocks.iter().position(|block| block.id == spot.block)?;
+    Some(Pos { block, offset: spot.offset.min(script.blocks[block].len()) })
+}
+
+fn first_free_range(script: &Script) -> u32 {
+    let highest = script.blocks.iter().map(|block| block.id).max().unwrap_or(0);
+    (highest / ID_SPACE + 1) * ID_SPACE
+}
+
+impl Session {
+    pub fn host(context: &egui::Context, editor: &mut Editor, name: &str, view_only: bool) -> Result<Self, String> {
+        editor.script.ensure_ids();
+        let me = Person { id: "host".into(), name: Some(name.trim().to_string()).filter(|name| !name.is_empty()).unwrap_or_else(|| "Host".into()), color: 0, host: true };
+        let base = first_free_range(&editor.script);
+        let host = Host::start(context, me.clone(), base, view_only)?;
+        Ok(Self {
+            role: Role::Host(host),
+            people: vec![me.clone()],
+            me,
+            view_only,
+            presence: HashMap::new(),
+            chat: Vec::new(),
+            status: None,
+            known: editor.script.clone(),
+            confirmed: Script::default(),
+            pending: VecDeque::new(),
+            seq: 0,
+            next_id: base,
+            sent: None,
+            shared_caret: None,
+            presence_at: Instant::now(),
+            context: context.clone(),
+        })
+    }
+
+    /// Joins a host; returns the session and the host's script, which replaces the guest's draft.
+    pub fn join(context: &egui::Context, address: &str, code: &str, name: &str) -> Result<(Self, Script), String> {
+        let address = with_port(address);
+        let reply = call(&address, "POST", "/live/join", &serde_json::json!({ "app": APP, "version": env!("CARGO_PKG_VERSION"), "code": code.trim(), "name": name.trim() }))?;
+        if reply.get("app").and_then(serde_json::Value::as_str) != Some(APP) {
+            return Err("That address is not hosting Slate.".into());
+        }
+        let field = |key: &str| reply.get(key).cloned().unwrap_or_default();
+        let me: Person = serde_json::from_value(field("me")).map_err(|_| "The host sent a reply Slate could not read.")?;
+        let mut script: Script = serde_json::from_value(field("script")).map_err(|_| "The host sent a script Slate could not read.")?;
+        script.normalize();
+        let token = field("token").as_str().unwrap_or_default().to_string();
+        let at = field("at").as_u64().unwrap_or(0);
+        let next_id = field("id_base").as_u64().and_then(|base| u32::try_from(base).ok()).unwrap_or(ID_SPACE);
+        let (outbox, outgoing) = mpsc::channel();
+        let (links, inbox) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stream = Arc::new(Mutex::new(None));
+        {
+            let (address, token, links, stop, stream, context) = (address.clone(), token.clone(), links.clone(), stop.clone(), stream.clone(), context.clone());
+            std::thread::spawn(move || listen(address, token, at, links, stop, stream, context));
+        }
+        {
+            let (address, token, context) = (address.clone(), token.clone(), context.clone());
+            std::thread::spawn(move || post(address, token, outgoing, links, context));
+        }
+        let guest = Guest { address, token, outbox, inbox, stop, stream };
+        let session = Self {
+            role: Role::Guest(guest),
+            people: serde_json::from_value(field("people")).unwrap_or_default(),
+            me,
+            view_only: field("view_only").as_bool().unwrap_or(false),
+            presence: HashMap::new(),
+            chat: Vec::new(),
+            status: None,
+            known: script.clone(),
+            confirmed: script.clone(),
+            pending: VecDeque::new(),
+            seq: 0,
+            next_id,
+            sent: None,
+            shared_caret: None,
+            presence_at: Instant::now(),
+            context: context.clone(),
+        };
+        Ok((session, script))
+    }
+
+    pub fn is_host(&self) -> bool {
+        matches!(self.role, Role::Host(_))
+    }
+
+    /// Whether this writer may change the script: everyone but a guest in a session where guests only watch.
+    pub fn can_edit(&self) -> bool {
+        self.is_host() || !self.view_only
+    }
+
+    pub fn person(&self, id: &str) -> Option<&Person> {
+        self.people.iter().find(|person| person.id == id)
+    }
+
+    pub fn say(&mut self, text: &str) {
+        let text = text.trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        let message = Message::Chat { from: self.me.id.clone(), text };
+        match &self.role {
+            Role::Host(host) => {
+                lock(&host.hub).broadcast(&message, true);
+                self.take(message);
+            }
+            Role::Guest(guest) => {
+                let _ = guest.outbox.send(vec![message]);
+            }
+        }
+    }
+
+    fn take(&mut self, message: Message) {
+        match message {
+            Message::Chat { from, text } => self.chat.push(Line { from, text }),
+            Message::Presence { from, caret, anchor } if from != self.me.id => {
+                let moved = self.presence.get(&from).filter(|(was, _, _)| *was == caret).map_or_else(Instant::now, |(_, _, at)| *at);
+                self.presence.insert(from, (caret, anchor, moved));
+                self.context.request_repaint_after(NAME_SHOWN);
+            }
+            Message::People { people, view_only } => {
+                self.presence.retain(|id, _| people.iter().any(|person| person.id == *id));
+                self.people = people;
+                self.view_only = view_only;
+            }
+            _ => {}
+        }
+    }
+
+    /// Runs once a frame: shares this writer's changes and caret, and applies everyone else's.
+    pub fn update(&mut self, editor: &mut Editor) -> Option<Event> {
+        let mut ended = None;
+        if !self.can_edit() && self.sent != Some(editor.revision) && editor.script != self.known {
+            editor.replace_script(self.known.clone());
+        }
+        let local = if self.can_edit() && self.sent != Some(editor.revision) {
+            editor.claim_ids(&mut self.next_id);
+            let changes = sync::diff(&self.known, &editor.script);
+            self.known = editor.script.clone();
+            changes
+        } else {
+            Vec::new()
+        };
+        match &self.role {
+            Role::Host(host) => {
+                let hub = host.hub.clone();
+                for change in local {
+                    let change = match change {
+                        Change::Paragraph { block, .. } => Change::Paragraph { block, base: None },
+                        other => other,
+                    };
+                    lock(&hub).broadcast(&Message::Change { change, from: self.me.id.clone(), seq: 0 }, true);
+                }
+                let (inbox, snapshots) = {
+                    let mut hub = lock(&hub);
+                    let now = Instant::now();
+                    let before = hub.peers.len();
+                    hub.peers.retain(|peer| peer.streams > 0 || now - peer.seen < AWAY);
+                    if hub.peers.len() != before {
+                        hub.announce();
+                    }
+                    self.people = hub.people();
+                    self.view_only = hub.view_only;
+                    (std::mem::take(&mut hub.inbox), std::mem::take(&mut hub.snapshots))
+                };
+                for (from, message) in inbox {
+                    match message {
+                        Message::Change { change, seq, .. } => {
+                            let base = match &change {
+                                Change::Paragraph { block, .. } => self.known.blocks.iter().find(|known| known.id == block.id).cloned(),
+                                _ => None,
+                            };
+                            if let Some(applied) = sync::apply(&mut self.known, change) {
+                                lock(&hub).broadcast(&Message::Change { change: applied.clone(), from: from.clone(), seq }, true);
+                                let for_editor = match applied {
+                                    Change::Paragraph { block, .. } => Change::Paragraph { block, base },
+                                    other => other,
+                                };
+                                editor.apply_remote(vec![for_editor]);
+                            }
+                        }
+                        Message::Presence { caret, anchor, .. } => {
+                            let message = Message::Presence { from, caret, anchor };
+                            lock(&hub).broadcast(&message, false);
+                            self.take(message);
+                        }
+                        Message::Chat { text, .. } => {
+                            let message = Message::Chat { from, text };
+                            lock(&hub).broadcast(&message, true);
+                            self.take(message);
+                        }
+                        _ => {}
+                    }
+                }
+                if !snapshots.is_empty() {
+                    let json = self.known.to_json();
+                    let at = lock(&hub).next;
+                    for snapshot in snapshots {
+                        let _ = snapshot.send((json.clone(), at));
+                    }
+                }
+            }
+            Role::Guest(guest) => {
+                if !local.is_empty() {
+                    let mut batch = Vec::new();
+                    for change in local {
+                        self.seq += 1;
+                        self.pending.push_back((self.seq, change.clone()));
+                        batch.push(Message::Change { change, from: self.me.id.clone(), seq: self.seq });
+                    }
+                    let _ = guest.outbox.send(batch);
+                }
+                let links: Vec<Link> = guest.inbox.try_iter().collect();
+                let mut heard = false;
+                for link in links {
+                    match link {
+                        Link::Message(Message::Change { change, from, seq }) => {
+                            sync::apply(&mut self.confirmed, change);
+                            if from == self.me.id {
+                                while self.pending.front().is_some_and(|(sent, _)| *sent <= seq) {
+                                    self.pending.pop_front();
+                                }
+                            }
+                            heard = true;
+                        }
+                        Link::Message(Message::Snapshot { script }) => {
+                            self.known = (*script).clone();
+                            self.confirmed = (*script).clone();
+                            self.pending.clear();
+                            heard = false;
+                            *editor = Editor::new(*script);
+                            ended = Some(Event::Notice("You were away for a while, so Slate loaded the host's script again.".into()));
+                        }
+                        Link::Message(Message::Ended) => ended = Some(Event::Ended("The host ended the session.".into())),
+                        Link::Message(message) => self.take(message),
+                        Link::Reconnecting => self.status = Some("The connection to the host dropped. Reconnecting...".into()),
+                        Link::Connected => self.status = None,
+                        Link::Lost(why) => ended = Some(Event::Ended(why)),
+                    }
+                }
+                // What the host will hold once it has this writer's unconfirmed changes too.
+                if heard {
+                    let mut predicted = self.confirmed.clone();
+                    for (_, change) in &self.pending {
+                        sync::apply(&mut predicted, change.clone());
+                    }
+                    editor.apply_remote(sync::diff(&editor.script, &predicted));
+                    self.known = editor.script.clone();
+                }
+            }
+        }
+        self.sent = Some(editor.revision);
+        self.share_caret(editor);
+        ended
+    }
+
+    fn share_caret(&mut self, editor: &Editor) {
+        let now = (spot(&editor.script, editor.caret), editor.anchor.and_then(|anchor| spot(&editor.script, anchor)));
+        let Some(caret) = now.0 else { return };
+        if self.shared_caret == Some((caret, now.1)) {
+            return;
+        }
+        if self.presence_at.elapsed() < PRESENCE_EVERY {
+            self.context.request_repaint_after(PRESENCE_EVERY);
+            return;
+        }
+        self.shared_caret = Some((caret, now.1));
+        self.presence_at = Instant::now();
+        let message = Message::Presence { from: self.me.id.clone(), caret, anchor: now.1 };
+        match &self.role {
+            Role::Host(host) => lock(&host.hub).broadcast(&message, false),
+            Role::Guest(guest) => {
+                let _ = guest.outbox.send(vec![message]);
+            }
+        }
+    }
+
+    pub fn end(self) {
+        match self.role {
+            Role::Host(host) => host.stop(),
+            Role::Guest(guest) => {
+                guest.stop.store(true, Ordering::Relaxed);
+                if let Some(stream) = guest.stream.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take() {
+                    let _ = stream.shutdown(std::net::Shutdown::Both);
+                }
+                let (address, token) = (guest.address, guest.token);
+                std::thread::spawn(move || call(&address, "POST", "/live/leave", &serde_json::json!({ "token": token })));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use slate_core::model::{Block, ACTION};
+
+    static PORT_IN_USE: Mutex<()> = Mutex::new(());
+
+    /// Hosts on the session port, waiting for an earlier test's host to let go of it.
+    fn host_on_port(context: &egui::Context, editor: &mut Editor) -> Session {
+        let started = Instant::now();
+        loop {
+            match Session::host(context, editor, "Ana", false) {
+                Ok(session) => return session,
+                Err(error) if started.elapsed() > Duration::from_secs(5) => panic!("{error}"),
+                Err(_) => std::thread::sleep(Duration::from_millis(100)),
+            }
+        }
+    }
+
+    fn run_until(host: &mut Session, host_editor: &mut Editor, guests: &mut [(&mut Session, &mut Editor)], done: impl Fn(&Editor, &[(&mut Session, &mut Editor)]) -> bool) {
+        let started = Instant::now();
+        while !done(host_editor, guests) {
+            assert!(started.elapsed() < Duration::from_secs(10), "the session did not settle");
+            host.update(host_editor);
+            for (session, editor) in guests.iter_mut() {
+                session.update(editor);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn join_while_hosting(context: &egui::Context, host: &mut Session, host_editor: &mut Editor, code: &str, name: &str) -> Result<(Session, Script), String> {
+        let (context, code, name) = (context.clone(), code.to_string(), name.to_string());
+        let joining = std::thread::spawn(move || Session::join(&context, "127.0.0.1", &code, &name));
+        while !joining.is_finished() {
+            host.update(host_editor);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        joining.join().unwrap()
+    }
+
+    #[test]
+    fn two_guests_and_a_host_write_together_over_the_network() {
+        let context = egui::Context::default();
+        let blocks = vec![Block { id: 1, ..Block::new(ACTION, "The beam sweeps the water.") }, Block { id: 2, ..Block::new(ACTION, "Waves.") }];
+        let mut host_editor = Editor::new(Script { blocks, ..Script::default() });
+        let _port = PORT_IN_USE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut host = host_on_port(&context, &mut host_editor);
+        let Role::Host(hosting) = &host.role else { unreachable!() };
+        let code = hosting.code.clone();
+
+        let wrong = join_while_hosting(&context, &mut host, &mut host_editor, "00000000", "Eve");
+        assert_eq!(wrong.err().as_deref(), Some("That code is not right."));
+        let (mut ben, script) = join_while_hosting(&context, &mut host, &mut host_editor, &code, "Ben").unwrap();
+        let mut ben_editor = Editor::new(script);
+        let (mut cal, script) = join_while_hosting(&context, &mut host, &mut host_editor, &code, "Cal").unwrap();
+        let mut cal_editor = Editor::new(script);
+        assert_eq!(ben_editor.script, host_editor.script);
+
+        ben_editor.set_caret(Pos { block: 0, offset: 4 }, false);
+        ben_editor.insert("slow ");
+        cal_editor.set_caret(Pos { block: 1, offset: 6 }, false);
+        cal_editor.enter();
+        cal_editor.insert("Cal's line.");
+        host_editor.set_caret(Pos { block: 0, offset: 26 }, false);
+        host_editor.insert(" Rain.");
+        let mut guests = [(&mut ben, &mut ben_editor), (&mut cal, &mut cal_editor)];
+        run_until(&mut host, &mut host_editor, &mut guests, |host, guests| {
+            host.script.blocks.len() == 3 && host.script.blocks[0].text == "The slow beam sweeps the water. Rain." && guests.iter().all(|(_, editor)| editor.script == host.script)
+        });
+        assert_eq!(host.people.iter().map(|person| person.name.as_str()).collect::<Vec<_>>(), vec!["Ana", "Ben", "Cal"]);
+
+        guests[0].0.say("Cut the gull?");
+        run_until(&mut host, &mut host_editor, &mut guests, |_, guests| guests[1].0.chat.len() == 1);
+        assert_eq!(guests[1].0.chat[0].text, "Cut the gull?");
+        assert!(guests[1].0.presence.contains_key("guest-1"));
+
+        host.end();
+        let started = Instant::now();
+        loop {
+            if matches!(guests[0].0.update(guests[0].1), Some(Event::Ended(_))) {
+                break;
+            }
+            assert!(started.elapsed() < Duration::from_secs(10), "the guest was not told the session ended");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn fast_typing_on_both_sides_comes_out_whole() {
+        let context = egui::Context::default();
+        let blocks = vec![Block { id: 1, ..Block::new(ACTION, "Waves.") }];
+        let mut host_editor = Editor::new(Script { blocks, ..Script::default() });
+        let _port = PORT_IN_USE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut host = host_on_port(&context, &mut host_editor);
+        let Role::Host(hosting) = &host.role else { unreachable!() };
+        let code = hosting.code.clone();
+        let (mut ben, script) = join_while_hosting(&context, &mut host, &mut host_editor, &code, "Ben").unwrap();
+        let mut ben_editor = Editor::new(script);
+        ben_editor.set_caret(Pos { block: 0, offset: 6 }, false);
+        host_editor.set_caret(Pos { block: 0, offset: 0 }, false);
+        for (step, letter) in " Ben was here.".chars().enumerate() {
+            ben_editor.insert(&letter.to_string());
+            ben.update(&mut ben_editor);
+            if let Some(mine) = "Ana: ".chars().nth(step) {
+                host_editor.insert(&mine.to_string());
+            }
+            if step % 3 == 0 {
+                host.update(&mut host_editor);
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let mut guests = [(&mut ben, &mut ben_editor)];
+        run_until(&mut host, &mut host_editor, &mut guests, |host, guests| host.script.blocks[0].text == "Ana: Waves. Ben was here." && guests[0].1.script == host.script && guests[0].0.pending.is_empty());
+        assert_eq!(guests[0].1.caret, Pos { block: 0, offset: 25 });
+        host.end();
+    }
+
+    #[test]
+    fn addresses_get_the_default_port() {
+        assert_eq!(with_port("192.168.1.20"), "192.168.1.20:7448");
+        assert_eq!(with_port("http://192.168.1.20:9000/"), "192.168.1.20:9000");
+    }
+}

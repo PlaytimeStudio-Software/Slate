@@ -1,6 +1,6 @@
 use eframe::egui::{self, text::LayoutJob, FontId, RichText, TextFormat};
 
-pub const GUIDES: [&str; 9] = [
+pub const GUIDES: [&str; 10] = [
     include_str!("../help/01-getting-started.md"),
     include_str!("../help/02-writing.md"),
     include_str!("../help/03-editing.md"),
@@ -10,6 +10,7 @@ pub const GUIDES: [&str; 9] = [
     include_str!("../help/07-appearance.md"),
     include_str!("../help/08-updates.md"),
     include_str!("../help/09-troubleshooting.md"),
+    include_str!("../help/10-live-session.md"),
 ];
 
 pub fn title(guide: &str) -> &str {
