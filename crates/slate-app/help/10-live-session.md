@@ -24,9 +24,9 @@ Your own script is set aside while you are a guest, unsaved changes included, an
 - Everyone's typing, new paragraphs, elements, styles, notes, revision marks and script settings reach the others within a moment.
 - Each person has a color. Their caret shows on the page in that color, with their name for a few seconds after it moves, and a dot in the Navigator shows which scene they are in.
 - **Undo is your own.** Ctrl+Z takes back your last change, not a co-writer's.
-- If two people change the same words at the same moment, the change that reaches the host last is kept.
+- If two people change the same words at the same moment, the change that reaches the host last is kept. Changes to different notes, beats, tags or settings are all kept.
 - **Follow** next to a name in the Live session window keeps your view on that person's caret. **Following** stops it.
-- The **Chat** tab beside Script notes sends a message to everyone in the session.
+- The **Chat** tab beside Script notes sends a message to everyone in the session. Someone who joins later sees what was said before.
 - The status bar shows **Live** and how many people are in the session; click it to open the Live session window.
 
 ## Only the host saves
@@ -35,9 +35,13 @@ Guests cannot save, export, print or keep versions of the shared script. The hos
 
 ## Dropped connections and ending
 
-- If a guest's connection drops, Slate reconnects by itself for up to two minutes and catches up on what was missed.
+- If a guest's connection drops, Slate reconnects by itself for up to two minutes and catches up on what was missed. The Live session window shows how many of your changes are waiting to be sent.
 - A guest who missed a great deal while away gets the host's whole script again.
 - The host presses **End session**; a guest presses **Leave**. Either way, a guest's own script comes back.
+
+## Privacy
+
+The script travels encrypted between the computers in the session. The code is what unlocks it, and it is never sent over the network, so give it to your co-writers in person or by a message, not on a shared screen. After five wrong codes from one computer, the host makes it wait before it can try again.
 
 ## Working over the internet
 

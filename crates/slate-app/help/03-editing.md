@@ -13,7 +13,7 @@
 
 ## Spelling
 
-Words Slate does not know are underlined. Right-click one for suggestions, or to add it to this script's dictionary. **Tools > Spelling** turns the check on or off.
+Words Slate does not know are underlined. Right-click one for suggestions, to add it to this script's dictionary, or to add it to your own dictionary, which every script uses. **Tools > Spelling** turns the check on or off.
 
 ## Characters
 

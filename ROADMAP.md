@@ -97,11 +97,11 @@ Each phase ends with its features covered by tests in the crate that owns them a
 
 ## Plan: what is needed or missing
 
-Written after the 1.2.0 code review (2026-11-25). Phases 2 to 8 and the local network half of Phase 9 are built; this is what stands between Slate and dependable daily use, in the order it should be done. Sizes: small is under a day of work, medium a few days, large a week or more.
+Written after the 1.2.0 code review (2026-11-25) and updated for 1.3.0. Phases 2 to 8 and the local network half of Phase 9 are built; this is what stands between Slate and dependable daily use. Sizes: small is under a day of work, medium a few days, large a week or more.
 
 ### Step 1: Prove it on Windows (needs a Windows PC; nothing else can stand in for it)
 
-Slate is built and tested on Linux. On Windows it has been installed and started (1.1.0), and 1.2.0 has been published as an update, but none of the checks below has been reported back yet.
+Slate is built and tested on Linux. On Windows it has been installed and started (1.1.0), and 1.2.0 has been published as an update, but none of the checks below has been reported back yet. This is now the most important step.
 
 | Check | What to look for |
 |---|---|
@@ -110,53 +110,32 @@ Slate is built and tested on Linux. On Windows it has been installed and started
 | Printing | File > Print opens the PDF in the PC's PDF viewer |
 | Read aloud | Voices listed in Tools > Characters; each character read in their voice; no console window flashes |
 | Updates | A 1.1.0 copy offers 1.2.0, downloads it, and Install and Restart finishes with the draft intact |
-| Live session | Two PCs: firewall prompt, join with address and code, typing on both, chat, Guests can only watch, pulling the network cable for a few seconds, Leave |
+| Live session | Two PCs, both on 1.3.0 or later (earlier versions can't join an encrypted session): firewall prompt, join with address and code, typing on both, chat, Guests can only watch, pulling the network cable for a few seconds, Leave |
 | Typing in Chinese or Japanese | Text composed with the Windows input method lands in the page |
 | Error log | Help > Error log folder opens, and `errors.log` records a failed update check |
 
 Whatever this turns up is fixed before anything else in this plan.
 
-### Step 2: Finish live sessions
+### Steps 2 to 5: done in 1.3.0
+
+- Live sessions: script settings merge item by item, sessions on the local network are encrypted, people who join late get the chat so far, and a disconnected guest sees how many changes are waiting.
+- Production: accept and reject changes one at a time or all at once, review PDFs with deleted text crossed out, locked page breaks that follow deleted text on screen, and a personal dictionary for every script.
+- Speed: the draft is kept from its own thread a second after a change, the planning views and status bar no longer redo the layout and word count every frame, and live sessions no longer copy the script on every keystroke.
+- Code: `main.rs` is split into the app loop, `windows.rs`, `ribbon.rs` and `panels.rs`; `ui_tests.rs` drives the real window (typing, tabs, buttons, windows); there is an interface size setting, search in Help and a guide to every ribbon button.
+
+### Still open
 
 | Item | Why | Size | Waiting on |
 |---|---|---|---|
 | Sessions through Huddle | Co-writers outside the office | large | Huddle needs the sign-in endpoints listed in `docs/COLLABORATION.md` |
-| Merge script settings item by item | Today the title page, project notes, beats, tags and revision sets travel as one block, so if two people change any of them at the same moment, one change is lost | medium | nothing |
-| Encrypt local network sessions | Scripts cross the office network in plain text, as Forge3D's do | medium | nothing |
-| Chat history for people who join late | They see nothing said before they arrived | small | nothing |
-| Pass hosting on when the host leaves | Today the session ends for everyone | medium | nothing |
-| Show a guest that their changes are waiting while the connection is down | They can't tell now | small | nothing |
-
-### Step 3: Files and production gaps
-
-| Item | Why | Size | Waiting on |
-|---|---|---|---|
+| Pass hosting on when the host leaves | Today the session ends for everyone | medium | a decision: the new host would hold and save the script, and guests cannot save today |
 | Final Draft script notes, tags and locked pages | They are dropped on import and export | medium | a sample `.fdx` from Final Draft that contains them |
-| Print straight to a printer | Printing goes through a PDF viewer, an extra step | medium | nothing |
-| Accept and reject changes | Deleted text can be shown or cleared, but not accepted or rejected one change at a time | medium | a decision; on-screen only was chosen for 1.2.0 |
-| Deleted text in a review PDF | Marked-up copies can only be read in Slate | small | the same decision |
-| Locked pages while deleted text is shown | On screen, page breaks can sit a little off until Deleted text is hidden | small | nothing |
-| More spelling dictionaries, and a word list shared by all scripts | English (US) only; added words belong to one script | medium | nothing |
-
-### Step 4: Speed and safety on long scripts
-
-Measured on a 200-page script: each keystroke takes about 9 ms to lay out the pages, 1 ms to keep the draft, and 4 ms more during a live session. That is fast enough today; these keep it that way.
-
-| Item | Why | Size |
-|---|---|---|
-| Lay out only the pages after the change | Layout time grows with script length | medium |
-| Write the kept draft a moment after typing stops, off the main thread | The whole draft is written to disk on every change, which can stutter on a slow disk | small |
-| Send only the changed paragraphs' differences in live sessions | Every keystroke compares and copies the whole script | medium |
-
-### Step 5: The code itself
-
-| Item | Why | Size |
-|---|---|---|
-| Split `crates/slate-app/src/main.rs` (2,600 lines) into the ribbon, the windows and the app loop | It holds every window and is hard to change safely | medium |
-| Tests that drive the real window | Windows and the ribbon are checked by hand on a virtual display; nothing guards them between releases | medium |
-| Run the tests somewhere on every push | GitHub Actions is unavailable, so tests only run when someone remembers | small, once a machine is chosen |
-| A size setting for the interface | Zoom changes the page, not the ribbon and windows | small |
-| Search in Slate Help, and a guide to every ribbon button | Ten guides with no search | small |
+| Print straight to a printer | Printing goes through a PDF viewer, an extra step | medium | a Windows PC to build and test it against; it uses the Windows printing system |
+| More spelling dictionaries | English (US) only | small each | a choice of languages; each dictionary adds a few megabytes to the setup |
+| Lay out only the pages after a change | Layout takes about 6 ms per keystroke on a 200-page script and grows with length. Measured again in 1.3.0: the time is spread evenly over the script with no cheap shortcut, so this means reworking pagination to restart from a page boundary | medium | nothing; not urgent at today's speeds |
+| Run the tests on every push | GitHub Actions is unavailable, so the tests run only when a session or a person runs them | small | a machine to run them on |
+| Split `windows.rs` further | It is one 1,250-line function with a branch per window | small | nothing |
+| More window tests | Six today: typing, Help and About, Help search, Appearance, Reject all, Live session. Dialogs such as PDF export, Characters and Reports have none | small each | nothing |
 
 ### Not planned
 

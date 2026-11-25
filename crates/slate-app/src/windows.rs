@@ -110,7 +110,7 @@ impl App {
                     let lines: Vec<&str> = text.lines().collect();
                     let height = ui.text_style_height(&egui::TextStyle::Monospace);
                     egui::Frame::new().fill(ui.visuals().extreme_bg_color).corner_radius(8.0).inner_margin(12.0).show(ui, |ui| {
-                        egui::ScrollArea::vertical().max_height(440.0).auto_shrink(false).show_rows(ui, height, lines.len(), |ui, rows| {
+                        egui::ScrollArea::both().max_height(440.0).max_width(656.0).auto_shrink(false).show_rows(ui, height, lines.len(), |ui, rows| {
                             for line in &lines[rows] {
                                 ui.add(egui::Label::new(RichText::new(*line).monospace().size(12.0)).extend());
                             }

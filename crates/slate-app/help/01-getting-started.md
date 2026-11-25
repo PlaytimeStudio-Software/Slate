@@ -21,6 +21,7 @@ Slate lays your script out on industry-standard pages as you type: Courier Prime
 - Inside the page, **Tab** moves between screenplay elements. Press **F6** to leave the page, then **Tab** and **Shift + Tab** move through the ribbon, panels and buttons, and **Enter** or **Space** presses the one outlined in the accent color. **F6** again returns to the page.
 - In any window, **Tab** moves between its controls and **Esc** closes it.
 - Screen readers announce the ribbon buttons by name and the page as the screenplay text area.
+- **F1** opens these guides. Type in the search box to find every guide that mentions a word.
 
 ## Your work is kept
 

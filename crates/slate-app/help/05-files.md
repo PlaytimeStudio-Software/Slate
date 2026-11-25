@@ -8,7 +8,7 @@
 
 - **Save** (Ctrl + S) and **File > Save as** (Ctrl + Shift + S) write a `.slate` file.
 - **File > Export** writes Final Draft, Fountain, plain text, rich text (RTF) or PDF.
-- PDF export can choose a page range, add a watermark, a header and a footer, and print revised pages in their revision color.
+- PDF export can choose a page range, add a watermark, a header and a footer, print revised pages in their revision color, and include deleted text, crossed out, for a marked-up review copy.
 
 ## Final Draft
 

@@ -735,12 +735,14 @@ impl Session {
     pub fn join(context: &egui::Context, address: &str, code: &str, name: &str) -> Result<(Self, Script), String> {
         let address = with_port(address);
         let (exchange, offer) = exchange(code, false);
-        let reply = call(&address, "POST", "/live/join", &serde_json::json!({ "app": APP, "version": env!("CARGO_PKG_VERSION"), "name": name.trim(), "pake": BASE64.encode(offer) }))?;
+        let wrong = "That code is not right.";
+        // Only a host from before sessions were encrypted answers a join with that message itself.
+        let reply = call(&address, "POST", "/live/join", &serde_json::json!({ "app": APP, "version": env!("CARGO_PKG_VERSION"), "name": name.trim(), "pake": BASE64.encode(offer) }))
+            .map_err(|error| if error == wrong { "The host's copy of Slate is older than yours. Update it and try again.".to_string() } else { error })?;
         if reply.get("app").and_then(serde_json::Value::as_str) != Some(APP) {
             return Err("That address is not hosting Slate.".into());
         }
         let text = |key: &str| reply.get(key).and_then(serde_json::Value::as_str).unwrap_or_default();
-        let wrong = "That code is not right.";
         let key: Key = BASE64.decode(text("pake")).ok().and_then(|answer| exchange.finish(&answer).ok()).and_then(|key| Key::try_from(key).ok()).ok_or(wrong)?;
         let welcome: serde_json::Value = open(&key, TO_GUEST, text("sealed")).and_then(|plain| serde_json::from_slice(&plain).ok()).ok_or(wrong)?;
         let peer = text("peer").to_string();

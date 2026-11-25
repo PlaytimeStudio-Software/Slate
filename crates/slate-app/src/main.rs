@@ -15,6 +15,8 @@ mod suggest;
 mod update;
 mod view;
 mod windows;
+#[cfg(test)]
+mod ui_tests;
 
 use editor::{Editor, Emphasis, Pos};
 use eframe::egui::{self, Align, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, Key, KeyboardShortcut, Layout, Modifiers, RichText, Stroke, Vec2};
@@ -273,7 +275,8 @@ fn dialog<R>(context: &egui::Context, window: egui::Window<'_>, title: &str, con
         ui.horizontal(|ui| {
             ui.label(RichText::new(title).size(15.5).strong());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let (rect, response) = ui.allocate_exact_size(Vec2::splat(24.0), egui::Sense::click());
+                let response = ui.add(egui::Button::new("").frame(false).min_size(Vec2::splat(24.0)));
+                let rect = response.rect;
                 if response.hovered() {
                     ui.painter().rect_filled(rect, 6.0, ui.visuals().widgets.hovered.bg_fill);
                 }

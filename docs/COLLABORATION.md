@@ -85,7 +85,7 @@ Marks stay with the writer who made the change. The writer's Slate works out the
 ### Presence and chat
 
 - **Presence** is `{ "t": "presence", "from": "guest-1", "caret": { "block": 418, "offset": 12 }, "anchor": { "block": 418, "offset": 4 } }`, sent at most ten times a second while the caret moves, and not kept in the host's log.
-- **Chat** is `{ "t": "chat", "from": "guest-1", "text": "Cut the gull?" }`. It reaches everyone in the session at the time; someone who joins later doesn't see earlier lines.
+- **Chat** is `{ "t": "chat", "from": "guest-1", "text": "Cut the gull?" }`. The host keeps the lines and sends them to anyone who joins later.
 
 ### Joining, saving and reconnecting
 

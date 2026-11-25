@@ -2,9 +2,28 @@
 
 All notable changes to Slate are recorded here.
 
-## Unreleased
+## 1.3.0 — 2026-11-25
 
-Fixes from a review of the code with randomized tests (three writers editing at once, 10,000 random edits with Mark changes on, and 200 random scripts through every file format).
+### New
+
+- Accept or reject marked changes one at a time (right-click a change), or all at once with Accept all and Reject all on the Production tab.
+- PDF export and Print can include deleted text, crossed out, for a marked-up review copy.
+- Live sessions are encrypted. The session code unlocks them and is never sent over the network.
+- Live sessions keep both writers' changes when they edit different notes, beats, tags, character colors or settings at the same moment.
+- People who join a live session late see the chat so far, and a disconnected guest sees how many of their changes are waiting.
+- A personal dictionary: add a word once and every script accepts it.
+- View > Appearance has an interface size, from 90% to 150%.
+- Slate Help has a search box and a guide to every ribbon button.
+
+### Faster
+
+- The draft is kept a second after you stop typing, from a separate thread, and can no longer be left half-written by a crash.
+- The planning views and the status bar no longer redo the page layout and the word count many times a second.
+- Live sessions no longer copy the whole script on every keystroke.
+
+### Fixed
+
+Found by a review of the code with randomized tests (three writers editing at once, 10,000 random edits with Mark changes on, and 200 random scripts through every file format), and by new tests that drive the real window.
 
 - Live session: the host stopped taking in changes after about 128 messages in some conditions, and answered each message up to a tenth of a second late. It now accepts connections as they arrive.
 - Live session: a guest whose edit landed in a paragraph someone had just deleted fell out of step with the host for the rest of the session. The host now answers every change.
@@ -15,6 +34,8 @@ Fixes from a review of the code with randomized tests (three writers editing at 
 - Clicking on the "(CONT'D)" beside a character name could put the caret past the end of the name.
 - With Mark changes on, joining or splitting paragraphs could leave crossed-out text recorded past the end of its paragraph; a deleted paragraph was sometimes not shown as deleted when its text also appeared inside a neighbor.
 - Updates: an update source that is a folder with a dot in its name (such as `updates.v2`) looked for the setup in the wrong folder.
+- The Third-Party Notices window stretched wider than the screen because of one very long line; long lines now scroll sideways.
+- Locked page breaks sat slightly off on screen while deleted text was shown.
 
 ## 1.2.0 — 2026-11-25
 
