@@ -8,14 +8,7 @@ use std::path::{Path, PathBuf};
 const APP: &str = "Slate";
 
 fn data_directory() -> Option<PathBuf> {
-    let variable = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
-    if cfg!(windows) {
-        variable("APPDATA").map(|base| base.join(APP))
-    } else if cfg!(target_os = "macos") {
-        variable("HOME").map(|home| home.join("Library/Application Support").join(APP))
-    } else {
-        variable("XDG_DATA_HOME").or_else(|| variable("HOME").map(|home| home.join(".local/share"))).map(|base| base.join("slate"))
-    }
+    std::env::var_os("APPDATA").filter(|value| !value.is_empty()).map(|base| PathBuf::from(base).join(APP))
 }
 
 fn data_file(name: &str) -> Option<PathBuf> {

@@ -282,7 +282,7 @@ impl PageView {
                         self.reveal = true;
                         continue;
                     }
-                    if key.name().chars().count() == 1 && !modifiers.command {
+                    if key.name().chars().count() == 1 && !modifiers.ctrl {
                         continue;
                     }
                     self.popup = None;
@@ -296,11 +296,10 @@ impl PageView {
                             editor.erase(key == Key::Delete);
                             self.suggest(editor);
                         }
-                        Key::ArrowLeft | Key::ArrowRight if modifiers.alt || modifiers.ctrl => editor.move_word(key == Key::ArrowRight, modifiers.shift),
+                        Key::ArrowLeft | Key::ArrowRight if modifiers.ctrl => editor.move_word(key == Key::ArrowRight, modifiers.shift),
                         Key::ArrowLeft => editor.move_horizontal(false, modifiers.shift),
                         Key::ArrowRight => editor.move_horizontal(true, modifiers.shift),
-                        Key::ArrowUp | Key::ArrowDown if modifiers.mac_cmd => editor.document_edge(key == Key::ArrowDown, modifiers.shift),
-                        Key::Home | Key::End if modifiers.command => editor.document_edge(key == Key::End, modifiers.shift),
+                        Key::Home | Key::End if modifiers.ctrl => editor.document_edge(key == Key::End, modifiers.shift),
                         Key::PageUp | Key::PageDown => {
                             self.layout.refresh(editor);
                             let column = self.goal.or_else(|| self.layout.cell(editor.caret).map(|cell| cell.2)).unwrap_or(0);

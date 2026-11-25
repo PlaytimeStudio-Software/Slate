@@ -29,22 +29,22 @@ const SHORTCUTS: [(&str, &str); 21] = [
     ("Enter", "Start the next paragraph; on an empty line, choose an element"),
     ("Up, Down, Esc", "Move through or close suggestions"),
     ("Shift + Enter", "Break the line inside a paragraph"),
-    ("Ctrl or Cmd + 1 to 9", "Scene Heading, Action, Character, Parenthetical, Dialogue, Transition, Shot, General, Outline Action"),
-    ("Ctrl or Cmd + B, I, U", "Bold, italic, underline (the selection, or what you type next)"),
-    ("Ctrl or Cmd + Z", "Undo"),
-    ("Ctrl or Cmd + Shift + Z", "Redo"),
-    ("Ctrl or Cmd + N", "New screenplay"),
-    ("Ctrl or Cmd + O", "Open"),
-    ("Ctrl or Cmd + S", "Save"),
-    ("Ctrl or Cmd + Shift + S", "Save as"),
-    ("Ctrl or Cmd + A", "Select all"),
-    ("Ctrl or Cmd + F", "Find and replace"),
-    ("Ctrl or Cmd + Shift + F", "Focus mode"),
-    ("Ctrl + Left or Right (Option on a Mac)", "Move by word"),
-    ("Ctrl or Cmd + Home or End", "Go to the start or end of the script"),
+    ("Ctrl + 1 to 9", "Scene Heading, Action, Character, Parenthetical, Dialogue, Transition, Shot, General, Outline Action"),
+    ("Ctrl + B, I, U", "Bold, italic, underline (the selection, or what you type next)"),
+    ("Ctrl + Z", "Undo"),
+    ("Ctrl + Shift + Z", "Redo"),
+    ("Ctrl + N", "New screenplay"),
+    ("Ctrl + O", "Open"),
+    ("Ctrl + S", "Save"),
+    ("Ctrl + Shift + S", "Save as"),
+    ("Ctrl + A", "Select all"),
+    ("Ctrl + F", "Find and replace"),
+    ("Ctrl + Shift + F", "Focus mode"),
+    ("Ctrl + Left or Right", "Move by word"),
+    ("Ctrl + Home or End", "Go to the start or end of the script"),
     ("Page Up, Page Down", "Move a page at a time"),
     ("Double-click, triple-click", "Select a word, select a paragraph"),
-    ("Ctrl or Cmd + C, X, V", "Copy, cut, paste"),
+    ("Ctrl + C, X, V", "Copy, cut, paste"),
 ];
 
 #[derive(Clone)]
@@ -393,22 +393,22 @@ impl App {
 
     fn shortcuts(&mut self, ui: &egui::Ui) {
         let pressed = |modifiers: Modifiers, key: Key| ui.input_mut(|input| input.consume_shortcut(&KeyboardShortcut::new(modifiers, key)));
-        let command = Modifiers::COMMAND;
-        let shifted = Modifiers::COMMAND | Modifiers::SHIFT;
+        let ctrl = Modifiers::CTRL;
+        let shifted = Modifiers::CTRL | Modifiers::SHIFT;
         if pressed(shifted, Key::S) {
             self.save(ui, true);
-        } else if pressed(command, Key::S) {
+        } else if pressed(ctrl, Key::S) {
             self.save(ui, false);
         }
-        if pressed(command, Key::N) {
+        if pressed(ctrl, Key::N) {
             self.modal = Modal::Templates;
         }
-        if pressed(command, Key::O) {
+        if pressed(ctrl, Key::O) {
             self.start(ui, Pending::Open(None));
         }
-        if pressed(shifted, Key::Z) || pressed(command, Key::Y) {
+        if pressed(shifted, Key::Z) || pressed(ctrl, Key::Y) {
             self.editor.redo();
-        } else if pressed(command, Key::Z) {
+        } else if pressed(ctrl, Key::Z) {
             self.editor.undo();
         }
         if !self.pages.has_focus(ui) {
@@ -416,24 +416,24 @@ impl App {
         }
         if pressed(shifted, Key::F) {
             self.focus = !self.focus;
-        } else if pressed(command, Key::F) || pressed(command, Key::H) {
+        } else if pressed(ctrl, Key::F) || pressed(ctrl, Key::H) {
             self.finding = true;
             self.find_focus = true;
             if let Some(word) = Some(self.editor.selected_text()).filter(|text| !text.is_empty() && !text.contains('\n')) {
                 self.search.find = word;
             }
         }
-        if pressed(command, Key::A) {
+        if pressed(ctrl, Key::A) {
             self.editor.select_all();
         }
         for (key, emphasis) in [(Key::B, Emphasis::Bold), (Key::I, Emphasis::Italic), (Key::U, Emphasis::Underline)] {
-            if pressed(command, key) {
+            if pressed(ctrl, key) {
                 self.editor.toggle_emphasis(emphasis);
             }
         }
         let digits = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
         for (key, kind) in digits.into_iter().zip(KINDS) {
-            if pressed(command, key) {
+            if pressed(ctrl, key) {
                 self.editor.set_kind(kind);
             }
         }
@@ -1799,7 +1799,7 @@ impl eframe::App for App {
         self.pages.layout.refresh(&self.editor);
         if self.focus {
             egui::Area::new(egui::Id::unique("leave-focus")).anchor(egui::Align2::RIGHT_TOP, Vec2::new(-24.0, 12.0)).order(egui::Order::Foreground).show(ui.ctx(), |ui| {
-                if ui.button("Exit focus mode").on_hover_text("Ctrl or Cmd + Shift + F").clicked() {
+                if ui.button("Exit focus mode").on_hover_text("Ctrl + Shift + F").clicked() {
                     self.focus = false;
                 }
             });
