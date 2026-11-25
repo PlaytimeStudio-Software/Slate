@@ -220,8 +220,21 @@ fn every_paragraph_and_beat_gets_its_own_id() {
 fn revisions_survive_final_draft() {
     let mut script = fountain::parse(&fixture("sample.fountain"), "Imported");
     script.revisions.push(slate_core::model::RevisionSet { name: "Blue Revision".into(), color: 1, date: String::new() });
-    script.blocks[1].revision = Some(0);
+    script.blocks[1].mark_revised(6, 13, 0);
     let again = fdx::parse(&fdx::format(&script), "Imported").unwrap();
     assert_eq!(again.revisions, script.revisions);
     assert_eq!(again.blocks.iter().map(|block| block.revision).collect::<Vec<_>>(), script.blocks.iter().filter(|block| !block.page_break).map(|block| block.revision).collect::<Vec<_>>());
+    let marked: Vec<bool> = again.blocks[1].styles.iter().map(|style| style.revision.is_some()).collect();
+    assert_eq!(marked.iter().position(|on| *on), Some(6));
+    assert_eq!(marked.iter().filter(|on| **on).count(), 7);
+}
+
+#[test]
+fn final_draft_revision_colors_come_from_the_file() {
+    let source = r##"<?xml version="1.0"?><FinalDraft DocumentType="Script" Version="4"><Content><Paragraph Type="Action"><Text RevisionID="2">Changed.</Text></Paragraph></Content>
+    <Revisions ActiveSet="2"><Revision Color="#FFFF00000000" ID="1" Name="First Revision" PageColor="#FFFFFFFFFFFF"/><Revision Color="#000000000000" ID="2" Name="Second Revision" PageColor="#FAFADCDCEAEA"/></Revisions></FinalDraft>"##;
+    let script = fdx::parse(source, "Colors").unwrap();
+    assert_eq!(script.revisions.iter().map(|set| set.color).collect::<Vec<_>>(), vec![8, 2]);
+    assert_eq!(script.blocks[0].revision, Some(1));
+    assert!(fdx::format(&script).contains("PageColor=\"#FAFADCDCEAEA\""));
 }

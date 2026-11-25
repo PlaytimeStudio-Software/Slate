@@ -11,7 +11,7 @@ First release of Slate as a native desktop application, written in Rust, for Win
 - Windows setup with a welcome page, the license agreement (which must be accepted), and a choice between installing for everyone on the computer or only for the current user. Installing for everyone asks for administrator approval.
 - The setup detects an existing copy and reinstalls or upgrades it, adds Start menu and desktop shortcuts, and registers `.slate` files. Slate is offered under "Open with" for `.fdx` and `.fountain` files.
 - Splash screen for at least three seconds at launch, with loading progress and the version.
-- Slate logo on the program, window, taskbar and installer.
+- Slate logo on the program, window, taskbar and installer; shortcuts refresh to the current icon when Slate is reinstalled.
 
 ### Writing
 
@@ -33,6 +33,7 @@ First release of Slate as a native desktop application, written in Rust, for Win
 - Beat board with acts, colored beats, links to scenes and connections between beats.
 - Scene cards that move scenes in the script when dragged.
 - Outline with scene summaries, a story structure timeline, and a split view beside the page.
+- Scene cards print or export as PDF, three to a page.
 - Statistics: pages, scenes, words, dialogue per character, interior and exterior, day and night, scene lengths.
 
 ### Production
@@ -42,6 +43,8 @@ First release of Slate as a native desktop application, written in Rust, for Win
 - Locked pages with A and B pages for new material.
 - Breakdown tags, and scene, location, character, notes and breakdown reports with CSV export.
 - Script compare against another file.
+- Revision marks cover only the changed words; the asterisk sits beside the changed lines and revised text shows in the revision color.
+- Final Draft files keep revision marks per word and their revision colors.
 
 ### Files
 
@@ -62,5 +65,5 @@ First release of Slate as a native desktop application, written in Rust, for Win
 
 - Not yet tested on a real Windows machine, or with Chinese or Japanese input methods.
 - The installers are not code-signed, so Windows SmartScreen warns on first launch.
-- Final Draft files do not yet carry tags, locked pages or paragraph notes.
+- Final Draft files do not yet carry tags, locked pages or paragraph notes (waiting on a sample file from Final Draft that contains them).
 - Live collaboration is not available.

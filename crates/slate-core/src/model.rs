@@ -25,6 +25,8 @@ pub struct Style {
     pub strike: bool,
     #[serde(skip_serializing_if = "is_false")]
     pub highlight: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revision: Option<u8>,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -35,6 +37,14 @@ impl Style {
     pub fn is_plain(&self) -> bool {
         *self == Style::default()
     }
+
+    pub fn looks(&self) -> Style {
+        Style { revision: None, ..*self }
+    }
+}
+
+pub fn line_revision(styles: &[Style]) -> Option<usize> {
+    styles.iter().filter_map(|style| style.revision).max().map(usize::from)
 }
 
 mod runs {
@@ -145,6 +155,12 @@ impl Block {
         }
         let fill = self.legacy_style.take().unwrap_or_else(|| self.styles.last().copied().unwrap_or_default());
         self.styles.resize(self.text.chars().count(), fill);
+        // Files from before marks were kept per character mark the whole paragraph.
+        if let (Some(set), true) = (self.revision, self.styles.iter().all(|style| style.revision.is_none())) {
+            for style in &mut self.styles {
+                style.revision = u8::try_from(set).ok();
+            }
+        }
     }
 
     pub fn insert(&mut self, at: usize, text: &str, style: Style) {
@@ -191,6 +207,22 @@ impl Block {
             self.text = upper;
         } else {
             self.set_text(&upper);
+        }
+    }
+
+    pub fn mark_revised(&mut self, from: usize, to: usize, set: usize) {
+        let Ok(mark) = u8::try_from(set) else { return };
+        let to = to.min(self.len());
+        for style in &mut self.styles[from.min(to)..to] {
+            style.revision = Some(mark);
+        }
+        self.revision = Some(set);
+    }
+
+    pub fn clear_revisions(&mut self) {
+        self.revision = None;
+        for style in &mut self.styles {
+            style.revision = None;
         }
     }
 

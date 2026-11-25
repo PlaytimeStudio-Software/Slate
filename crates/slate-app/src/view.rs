@@ -53,7 +53,7 @@ impl Layout {
                         text: text.clone(),
                         styles: entry.styles[offset].clone(),
                         number: entry.number.clone().filter(|_| offset == 0),
-                        revision: entry.revision,
+                        revision: entry.revision(offset),
                     });
                 }
             }
@@ -109,6 +109,12 @@ impl Layout {
     pub fn page_of(&self, block: usize) -> &str {
         self.pagination.page_by_block.get(block).map_or("1", String::as_str)
     }
+}
+
+fn revision_color(script: &slate_core::Script, set: usize) -> Color32 {
+    let colors = &slate_core::production::REVISION_COLORS;
+    let [red, green, blue] = script.revisions.get(set).map_or(colors[0].1, |revision| colors[revision.color % colors.len()].1);
+    Color32::from_rgb(red, green, blue)
 }
 
 pub struct Palette {
@@ -486,8 +492,9 @@ impl PageView {
                         painter.rect_filled(span, 0.0, palette.highlight);
                     }
                     let text: String = characters[start..end].iter().collect();
-                    let galley = painter.layout_no_wrap(text, FontId::new(font_size, family(&style)), palette.ink);
-                    painter.galley(span.min + Vec2::new(0.0, (cell.y - galley.size().y) / 2.0), galley, palette.ink);
+                    let ink = style.revision.map_or(palette.ink, |set| revision_color(&editor.script, usize::from(set)));
+                    let galley = painter.layout_no_wrap(text, FontId::new(font_size, family(&style)), ink);
+                    painter.galley(span.min + Vec2::new(0.0, (cell.y - galley.size().y) / 2.0), galley, ink);
                     if style.underline {
                         painter.hline(span.x_range(), span.bottom() - 1.0, Stroke::new(1.0, palette.ink));
                     }
@@ -519,8 +526,7 @@ impl PageView {
                     painter.text(origin(line.page) + Vec2::new(6.1 * inch, line.row as f32 * cell.y), Align2::LEFT_TOP, number, font, palette.ink);
                 }
                 if let Some(set) = line.revision {
-                    let color = editor.script.revisions.get(set).map_or(slate_core::production::REVISION_COLORS[0].1, |revision| slate_core::production::REVISION_COLORS[revision.color % slate_core::production::REVISION_COLORS.len()].1);
-                    painter.text(origin(line.page) + Vec2::new(6.4 * inch, line.row as f32 * cell.y), Align2::LEFT_TOP, "*", FontId::new(font_size, family(&Style::default())), Color32::from_rgb(color[0], color[1], color[2]));
+                    painter.text(origin(line.page) + Vec2::new(6.4 * inch, line.row as f32 * cell.y), Align2::LEFT_TOP, "*", FontId::new(font_size, family(&Style::default())), revision_color(&editor.script, set));
                 }
             }
             if let Some((page, row, column)) = self.layout.cell(editor.caret) {

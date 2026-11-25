@@ -11,7 +11,12 @@ pub struct Entry {
     pub starts: Vec<usize>,
     pub line: usize,
     pub number: Option<String>,
-    pub revision: Option<usize>,
+}
+
+impl Entry {
+    pub fn revision(&self, line: usize) -> Option<usize> {
+        self.styles.get(line).and_then(|styles| line_revision(styles))
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -91,7 +96,7 @@ impl Builder {
 fn cue(lines: Vec<String>) -> Entry {
     let count = lines.len();
     let styles = lines.iter().map(|line| vec![Style::default(); line.chars().count()]).collect();
-    Entry { index: None, kind: CHARACTER.to_string(), settings: screenplay_settings(CHARACTER, false), styles, lines, starts: vec![0; count], line: 0, number: None, revision: None }
+    Entry { index: None, kind: CHARACTER.to_string(), settings: screenplay_settings(CHARACTER, false), styles, lines, starts: vec![0; count], line: 0, number: None }
 }
 
 fn displayed(script: &Script, index: usize) -> (String, String) {
@@ -124,7 +129,6 @@ fn block_entry(script: &Script, index: usize) -> Entry {
         lines: rows.into_iter().map(|row| row.text).collect(),
         line: 0,
         number: None,
-        revision: block.revision,
     }
 }
 

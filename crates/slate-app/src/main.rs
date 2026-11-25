@@ -530,7 +530,7 @@ impl App {
             }
             Action::ClearMarks => self.editor.edit_script(|script| {
                 for block in &mut script.blocks {
-                    block.revision = None;
+                    block.clear_revisions();
                 }
             }),
             Action::SceneNumbers => self.editor.edit_script(|script| script.options.scene_numbers = !script.options.scene_numbers),
@@ -1636,6 +1636,9 @@ impl App {
             story::Mode::Structure => self.story.structure(ui, &mut self.editor),
             story::Mode::Script => None,
         };
+        if let Some(text) = self.story.message.take() {
+            self.say(ui, text);
+        }
         if let Some(block) = jump {
             self.editor.set_caret(Pos { block, offset: 0 }, false);
             if !self.split {
@@ -1829,6 +1832,7 @@ impl eframe::App for App {
         });
         self.modals(ui);
         self.find_window(ui);
+        self.editor.track_revisions();
         self.store();
         let now = ui.input(|input| input.time);
         self.keep_version(now, false);

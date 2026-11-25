@@ -128,3 +128,24 @@ fn locked_pages_keep_their_numbers_and_new_material_gets_a_pages() {
     assert_eq!(&after[..3], ["1", "1A", "1B"]);
     assert_eq!(&after[after.len() - 4..], ["2", "3", "4", "5"]);
 }
+
+#[test]
+fn only_lines_with_revised_words_carry_a_mark() {
+    let mut script = script(&[(ACTION, &"The beam sweeps the water while the gulls scatter from the iron rail. ".repeat(3))]);
+    script.revisions.push(RevisionSet { name: "Blue".into(), color: 1, date: String::new() });
+    script.blocks[0].mark_revised(75, 80, 0);
+    let pagination = paginate(&script, false);
+    let entry = &pagination.pages[0].entries[0];
+    let marks: Vec<Option<usize>> = (0..entry.lines.len()).map(|line| entry.revision(line)).collect();
+    assert_eq!(marks.iter().filter(|mark| mark.is_some()).count(), 1);
+    assert_eq!(marks[1], Some(0));
+}
+
+#[test]
+fn scene_cards_print_three_to_a_page() {
+    let script = long();
+    let bytes = pdf::cards(&script);
+    let text = String::from_utf8_lossy(&bytes);
+    assert_eq!(text.matches("/Type /Page ").count(), script.scenes().len().div_ceil(3));
+    assert!(text.contains("(1. INT. LIGHTHOUSE GALLERY - NIGHT) Tj"));
+}

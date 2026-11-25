@@ -304,7 +304,7 @@ impl Editor {
             return;
         }
         let pasted = text.contains('\n') || self.selection().is_some();
-        let style = self.selection().map_or_else(|| self.typing_style(), |(from, _)| self.script.blocks[from.block].style_at(from.offset));
+        let style = self.selection().map_or_else(|| self.typing_style(), |(from, _)| self.script.blocks[from.block].style_at(from.offset)).looks();
         self.checkpoint(if pasted { None } else { Some(Run::Typing(self.caret.block)) });
         self.remove_selection();
         let previous = self.caret.offset.checked_sub(1).and_then(|at| self.block().text.chars().nth(at));
@@ -592,10 +592,46 @@ impl Editor {
         let prefix = before.iter().zip(after).take_while(|(left, right)| same(left, right)).count();
         let suffix = before.iter().rev().zip(after.iter().rev()).take_while(|(left, right)| same(left, right)).count().min(before.len().min(after.len()) - prefix);
         let end = after.len() - suffix;
-        for block in &mut self.script.blocks[prefix..end] {
-            if !block.text.trim().is_empty() {
-                block.revision = Some(set);
+        let old_end = before.len() - suffix;
+        let olds: Vec<Block> = (prefix..old_end).map(|index| before[index].clone()).collect();
+        let unmarked: Vec<Block> = self.script.blocks[prefix..end].to_vec();
+        for (offset, block) in self.script.blocks[prefix..end].iter_mut().enumerate() {
+            if block.text.trim().is_empty() {
+                continue;
             }
+            let Some(old) = olds.get(offset).filter(|old| old.kind == block.kind) else {
+                block.mark_revised(0, block.len(), set);
+                continue;
+            };
+            let key = |block: &Block| block.text.chars().zip(block.styles.iter().map(Style::looks)).collect::<Vec<_>>();
+            let (was, now) = (key(old), key(block));
+            let start = was.iter().zip(&now).take_while(|(left, right)| left == right).count();
+            let tail = was[start..].iter().rev().zip(now[start..].iter().rev()).take_while(|(left, right)| left == right).count();
+            let (mut start, mut finish) = (start, now.len() - tail);
+            // A pure insertion can be placed several ways; move it left so it starts where the writer typed a whole word.
+            if finish - start == now.len().saturating_sub(was.len()) {
+                let size = finish - start;
+                let mut earliest = start;
+                while earliest > 0 && now[earliest - 1] == now[earliest - 1 + size] {
+                    earliest -= 1;
+                }
+                let starts_word = |at: usize| (at == 0 || now[at - 1].0.is_whitespace()) && !now[at].0.is_whitespace();
+                if let Some(at) = (earliest..=start).find(|at| starts_word(*at)) {
+                    start = at;
+                    finish = at + size;
+                }
+            }
+            if start < finish {
+                block.mark_revised(start, finish, set);
+            } else if was != now {
+                // Only text was removed here, so the character beside the gap carries the mark.
+                let at = start.min(now.len().saturating_sub(1));
+                block.mark_revised(at, at + 1, set);
+            }
+        }
+        // The page layout is rebuilt when the revision counter moves, so new marks have to move it too.
+        if self.script.blocks[prefix..end] != unmarked[..] {
+            self.revision += 1;
         }
         self.baseline = Some((self.revision, self.script.blocks.clone()));
     }
@@ -781,6 +817,38 @@ mod tests {
         editor.track_revisions();
         let marks: Vec<Option<usize>> = editor.script.blocks.iter().map(|block| block.revision).collect();
         assert_eq!(marks, vec![None, Some(0), Some(0), None]);
+    }
+
+    #[test]
+    fn revision_marks_cover_only_the_changed_words() {
+        let blocks = vec![Block::new(ACTION, "The beam sweeps the water.")];
+        let mut editor = Editor::new(Script { blocks, ..Script::default() });
+        editor.script.options.marking = Some(0);
+        editor.track_revisions();
+        editor.set_caret(Pos { block: 0, offset: 9 }, false);
+        editor.insert("slowly ");
+        editor.track_revisions();
+        let marked: String = editor.script.blocks[0].text.chars().zip(&editor.script.blocks[0].styles).filter(|(_, style)| style.revision.is_some()).map(|(character, _)| character).collect();
+        assert_eq!(marked, "slowly ");
+        editor.script.options.marking = None;
+        editor.set_caret(Pos { block: 0, offset: 0 }, false);
+        editor.insert("X");
+        assert_eq!(editor.script.blocks[0].styles[0].revision, None);
+    }
+
+    #[test]
+    fn letters_typed_one_at_a_time_are_all_marked() {
+        let blocks = vec![Block::new(ACTION, "The iron rail. The beam.")];
+        let mut editor = Editor::new(Script { blocks, ..Script::default() });
+        editor.script.options.marking = Some(0);
+        editor.track_revisions();
+        editor.set_caret(Pos { block: 0, offset: 13 }, false);
+        for letter in [" ", "q", "u", "i", "e", "t", "l", "y"] {
+            editor.insert(letter);
+            editor.track_revisions();
+        }
+        let marked: String = editor.script.blocks[0].text.chars().zip(&editor.script.blocks[0].styles).filter(|(_, style)| style.revision.is_some()).map(|(character, _)| character).collect();
+        assert_eq!(marked, " quietly");
     }
 
     #[test]

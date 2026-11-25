@@ -18,6 +18,7 @@ pub enum Mode {
 
 #[derive(Default)]
 pub struct Story {
+    pub message: Option<String>,
     beat: Option<u32>,
     scene: Option<usize>,
     archived: bool,
@@ -249,8 +250,25 @@ impl Story {
         let mut jump = None;
         let pagination = paginate(&editor.script, false);
         let scenes = editor.script.scenes();
-        ui.heading("Scene cards");
-        ui.weak("Drag a card onto another to move the scene before it. Double-click a card to open the scene.");
+        ui.horizontal(|ui| {
+            ui.heading("Scene cards");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Export cards as PDF").clicked() {
+                    if let Some(path) = crate::files::pick_save(&format!("{} cards", editor.script.title), "PDF", "pdf") {
+                        self.message = Some(match std::fs::write(&path, slate_core::pdf::cards(&editor.script)) {
+                            Ok(()) => format!("Exported {}", path.display()),
+                            Err(error) => format!("Could not export: {error}"),
+                        });
+                    }
+                }
+                if ui.button("Print cards").clicked() {
+                    if let Err(error) = crate::files::open_pdf(&format!("{} cards", editor.script.title), &slate_core::pdf::cards(&editor.script)) {
+                        self.message = Some(format!("Could not open the cards for printing: {error}"));
+                    }
+                }
+            });
+        });
+        ui.weak("Drag a card onto another to move the scene before it. Double-click a card to open the scene. Cards print three to a page.");
         ui.add_space(6.0);
         egui::Panel::right("scene-editor").resizable(false).exact_size(280.0).show(ui, |ui| match self.scene.and_then(|scene| scenes.get(scene)) {
             Some(scene) => {

@@ -89,7 +89,7 @@ pub fn export_with(script: &Script, options: &Options) -> Vec<u8> {
             continue;
         }
         let mut stream = Vec::new();
-        let revised = latest.filter(|latest| page.entries.iter().any(|entry| entry.revision == Some(*latest)));
+        let revised = latest.filter(|latest| page.entries.iter().any(|entry| (0..entry.lines.len()).any(|line| entry.revision(line) == Some(*latest))));
         if let (Some(set), true) = (revised, options.revision_colors) {
             let [red, green, blue] = crate::production::PAPER[script.revisions[set].color % crate::production::PAPER.len()];
             stream.extend(format!("{:.3} {:.3} {:.3} rg 0 0 {width:.0} {height:.0} re f 0 g\n", f32::from(red) / 255.0, f32::from(green) / 255.0, f32::from(blue) / 255.0).bytes());
@@ -142,7 +142,7 @@ pub fn export_with(script: &Script, options: &Options) -> Vec<u8> {
                     text_at(&mut stream, 0, LEFT - 5.0 * COLUMN, y, number);
                     text_at(&mut stream, 0, LEFT + 61.0 * COLUMN, y, number);
                 }
-                if entry.revision.is_some() {
+                if entry.revision(offset).is_some() {
                     text_at(&mut stream, 0, LEFT + 64.0 * COLUMN, y, "*");
                 }
             }
@@ -150,6 +150,10 @@ pub fn export_with(script: &Script, options: &Options) -> Vec<u8> {
         streams.push(stream);
     }
 
+    document(&streams, width, height)
+}
+
+fn document(streams: &[Vec<u8>], width: f32, height: f32) -> Vec<u8> {
     let mut objects: Vec<Vec<u8>> = Vec::new();
     let page_ids: Vec<usize> = (0..streams.len()).map(|page| 3 + FONTS.len() + page * 2).collect();
     objects.push(b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
@@ -182,4 +186,47 @@ pub fn export_with(script: &Script, options: &Options) -> Vec<u8> {
     }
     output.extend(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).bytes());
     output
+}
+
+pub fn cards(script: &Script) -> Vec<u8> {
+    let (width, height) = script.options.page.inches();
+    let (width, height) = (width * 72.0, height * 72.0);
+    let pagination = crate::paginate::paginate(script, false);
+    let labels = crate::production::scene_labels(script);
+    let scenes = script.scenes();
+    let card_width = 5.5 * 72.0;
+    let card_height = 3.25 * 72.0;
+    let left = (width - card_width) / 2.0;
+    let gap = (height - 3.0 * card_height) / 4.0;
+    let mut streams = Vec::new();
+    for group in scenes.chunks(3) {
+        let mut stream = Vec::new();
+        for (slot, scene) in group.iter().enumerate() {
+            let top = height - gap - slot as f32 * (card_height + gap);
+            let bottom = top - card_height;
+            let block = &script.blocks[scene.index];
+            let [red, green, blue] = block.color.unwrap_or([0x9a, 0xa0, 0xa8]);
+            stream.extend(format!("{:.3} {:.3} {:.3} rg {left:.2} {:.2} {card_width:.2} 8 re f 0 g\n", f32::from(red) / 255.0, f32::from(green) / 255.0, f32::from(blue) / 255.0, top - 8.0).bytes());
+            stream.extend(format!("0.75 w 0.6 G {left:.2} {bottom:.2} {card_width:.2} {card_height:.2} re S 0 G\n").bytes());
+            let label = labels[scene.index].clone().unwrap_or_else(|| scene.number.to_string());
+            let columns = ((card_width - 28.0) / COLUMN) as usize;
+            let mut y = top - 30.0;
+            for row in crate::layout::wrap_rows(&format!("{label}. {}", scene.title), columns).iter().take(2) {
+                text_at(&mut stream, 1, left + 14.0, y, &row.text);
+                y -= 14.0;
+            }
+            let eighths = crate::paginate::scene_eighths(&pagination, scene);
+            text_at(&mut stream, 0, left + 14.0, y, &format!("Page {} - {eighths}/8", pagination.page_by_block[scene.index]));
+            y -= 22.0;
+            for row in crate::layout::wrap_rows(&block.summary, columns).iter().take(((y - bottom - 12.0) / 14.0) as usize) {
+                text_at(&mut stream, 2, left + 14.0, y, &row.text);
+                y -= 14.0;
+            }
+        }
+        streams.push(stream);
+    }
+    if streams.is_empty() {
+        streams.push(Vec::new());
+    }
+    document(&streams, width, height)
 }

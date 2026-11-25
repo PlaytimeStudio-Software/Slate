@@ -28,6 +28,7 @@ Each phase ends with its features covered by tests in the crate that owns them a
 
 ### Phase 1: Windows check and polish (small)
 - Done: icon on the program file (with version details), window and shortcuts; line icons in the ribbon and top row; clipboard buttons on the Home and Edit tabs.
+- Done: final Slate logo in the Forge family style; splash screen shown for at least three seconds at launch; Windows setup matching Forge3D (welcome page, license agreement, all users or current user, upgrade detection); `build/windows-setup.sh` builds it on Linux and the current setup is committed in `installers/`; shortcuts take their icon from `Slate.exe` and the setup refreshes Windows' icon cache.
 - Still to do on a real machine: run the Windows setup and program and fix what the first run shows; check on each system that the file dialogs work and that New and Open prompt before discarding unsaved work.
 
 ### Phase 2: Typing aids (done)
@@ -69,7 +70,7 @@ Each phase ends with its features covered by tests in the crate that owns them a
 - Outline: every scene with editable heading and summary, its linked beats, and up/down moves.
 - Story structure: a bar across the script's pages with scenes in their colors and beats at their linked scene, plus beats listed by act with their page.
 - Split view shows the page beside any of these views.
-- Not done: printing scene cards.
+- Scene cards print or export as PDF, three cards to a page.
 
 ### Phase 7: Production (done)
 - Revision sets with the standard color sequence (white, blue, pink, yellow, green, goldenrod, buff, salmon, cherry, tan) and dates. With "Mark changes" on, edited paragraphs get a revision mark in the right margin in the set's color; marks can be cleared.
@@ -79,7 +80,10 @@ Each phase ends with its features covered by tests in the crate that owns them a
 - PDF and print options: page range, watermark, header and footer, title page on or off, revised pages in the revision color with the revision name in the header.
 - Script compare lists paragraphs added, removed or changed since another file, with a jump to each.
 - Final Draft round trip now includes revision sets and revised paragraphs.
-- Not done: Final Draft round trip of locked pages, tags and paragraph notes; marks at the level of single words (a whole paragraph is marked); keeping deleted text visible as in a word processor's track changes.
+- Revision marks cover only the changed words: the asterisk goes beside the lines that changed and revised text is shown in the revision color. Final Draft files carry the marks per text run, and revision colors are read from the file.
+- Checked against a real Final Draft file (Version 4): elements, scene numbers and revision sets import correctly.
+- Waiting on a Final Draft sample that contains a script note, a tagged item and locked pages: the round trip of paragraph notes, tags and locked pages. The first sample had none of these, so their layout in the file is still unconfirmed.
+- Not done: keeping deleted text visible as in a word processor's track changes.
 
 ### Phase 8: Platform and distribution (medium)
 - macOS app bundle and disk image; Linux package.

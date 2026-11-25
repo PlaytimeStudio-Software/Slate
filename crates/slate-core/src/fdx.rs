@@ -9,7 +9,26 @@ fn style_of(run: Node) -> Style {
     let has = |word: &str| words.iter().any(|candidate| candidate == word);
     let background = run.attribute("Background").map(str::to_uppercase);
     let highlight = background.is_some_and(|color| color != "#FFFFFFFFFFFF" && color != "#FFFFFF");
-    Style { bold: has("bold"), italic: has("italic"), underline: has("underline"), strike: has("strikeout"), highlight }
+    Style { bold: has("bold"), italic: has("italic"), underline: has("underline"), strike: has("strikeout"), highlight, revision: None }
+}
+
+fn parse_color(value: &str) -> Option<[u8; 3]> {
+    let hex = value.strip_prefix('#')?;
+    let channel = |index: usize| -> Option<u8> {
+        let width = hex.len() / 3;
+        u8::from_str_radix(hex.get(index * width..index * width + 2)?, 16).ok()
+    };
+    (hex.len() == 6 || hex.len() == 12).then_some(())?;
+    Some([channel(0)?, channel(1)?, channel(2)?])
+}
+
+fn nearest(palette: &[[u8; 3]], color: [u8; 3]) -> usize {
+    let distance = |other: &[u8; 3]| other.iter().zip(color).map(|(left, right)| (i32::from(*left) - i32::from(right)).pow(2)).sum::<i32>();
+    (0..palette.len()).min_by_key(|index| distance(&palette[*index])).unwrap_or(0)
+}
+
+fn wide_color([red, green, blue]: [u8; 3]) -> String {
+    format!("#{red:02X}{red:02X}{green:02X}{green:02X}{blue:02X}{blue:02X}")
 }
 
 fn elements<'a, 'input>(node: Node<'a, 'input>, name: &'a str) -> impl Iterator<Item = Node<'a, 'input>> {
@@ -31,9 +50,11 @@ fn paragraph(node: Node, dual: bool, revisions: &[String]) -> Block {
     let mut block = Block::new(if valid_kind(kind) { kind } else { ACTION }, "");
     for run in elements(node, "Text") {
         let text = text_of(run);
-        block.insert(block.len(), &text, style_of(run));
-        if let Some(found) = run.attribute("RevisionID").and_then(|id| revisions.iter().position(|known| known == id)) {
-            block.revision = Some(found);
+        let found = run.attribute("RevisionID").and_then(|id| revisions.iter().position(|known| known == id));
+        let style = Style { revision: found.and_then(|set| u8::try_from(set).ok()), ..style_of(run) };
+        block.insert(block.len(), &text, style);
+        if found.is_some() {
+            block.revision = found;
         }
     }
     Block {
@@ -88,7 +109,10 @@ pub fn parse(source: &str, name: &str) -> Result<Script, String> {
     if let Some(revisions) = elements(root, "Revisions").next() {
         for revision in elements(revisions, "Revision") {
             let name = revision.attribute("Name").unwrap_or("Revision").to_string();
-            let color = crate::production::REVISION_COLORS.iter().position(|(known, _)| name.to_lowercase().contains(&known.to_lowercase())).unwrap_or(0);
+            let named = crate::production::REVISION_COLORS.iter().position(|(known, _)| name.to_lowercase().contains(&known.to_lowercase()));
+            let painted = revision.attribute("PageColor").and_then(parse_color).filter(|color| *color != [0xff, 0xff, 0xff]).map(|color| nearest(&crate::production::PAPER, color));
+            let marked = revision.attribute("Color").and_then(parse_color).map(|color| nearest(&crate::production::REVISION_COLORS.map(|(_, rgb)| rgb), color));
+            let color = named.or(painted).or(marked).unwrap_or(0);
             script.revisions.push(RevisionSet { name, color, date: String::new() });
             revision_ids.push(revision.attribute("ID").unwrap_or("").to_string());
         }
@@ -145,7 +169,7 @@ fn paragraph_xml(block: &Block, attribute: Option<(&str, &str)>) -> String {
         let named = style_name(&style);
         let named = if named.is_empty() { String::new() } else { format!(" Style=\"{named}\"") };
         let background = if style.highlight { format!(" Background=\"{HIGHLIGHT}\"") } else { String::new() };
-        let revision = block.revision.map(|set| format!(" RevisionID=\"{}\"", set + 1)).unwrap_or_default();
+        let revision = style.revision.map(|set| format!(" RevisionID=\"{}\"", usize::from(set) + 1)).unwrap_or_default();
         runs.push_str(&format!("<Text{named}{background}{revision}>{}</Text>", escape(&characters[start..end].iter().collect::<String>())));
         start = end.max(start + 1);
     }
@@ -195,7 +219,11 @@ pub fn format(script: &Script) -> String {
         .revisions
         .iter()
         .enumerate()
-        .map(|(index, set)| format!("<Revision Color=\"#000000000000\" FullRevision=\"No\" ID=\"{}\" Mark=\"*\" Name=\"{}\" Style=\"\"/>", index + 1, escape(&set.name)))
+        .map(|(index, set)| {
+            let ink = wide_color(crate::production::REVISION_COLORS[set.color % crate::production::REVISION_COLORS.len()].1);
+            let paper = wide_color(crate::production::PAPER[set.color % crate::production::PAPER.len()]);
+            format!("<Revision Color=\"{ink}\" FullRevision=\"No\" ID=\"{}\" Mark=\"*\" Name=\"{}\" PageColor=\"{paper}\" Style=\"\"/>", index + 1, escape(&set.name))
+        })
         .collect();
     let revisions = if revisions.is_empty() { String::new() } else { format!("<Revisions ActiveSet=\"{}\" Location=\"7.75\" RevisionMode=\"No\" RevisionsShown=\"Active\" ShowAllMarks=\"No\" ShowAllSets=\"No\">{revisions}</Revisions>", script.revisions.len()) };
     format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\n<FinalDraft DocumentType=\"Script\" Template=\"No\" Version=\"1\">{title_page}<Content>{}</Content>{revisions}</FinalDraft>", output.join("\n"))
