@@ -6,6 +6,7 @@ The **Production** tab has the tools for a script that is being shot.
 
 - **Revision sets** names each round of changes and gives it a color in the standard sequence that starts white, blue, pink.
 - **Mark changes** marks every changed word in the current revision's color, with an asterisk beside the changed lines. **Clear marks** removes the marks.
+- While Mark changes is on, words and paragraphs you delete stay on screen, crossed out in the revision color. Words you added in the same revision and then delete simply go. **View > Deleted text** hides them to show the pages exactly as they print. Printed pages and exports never include deleted text, but the lines it came from keep their asterisk. **Clear marks** removes it for good.
 - **Compare** lists what differs between this script and another file.
 
 ## Scene numbers and locking

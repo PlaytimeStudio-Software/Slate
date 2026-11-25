@@ -2,6 +2,11 @@
 
 All notable changes to Slate are recorded here.
 
+## Unreleased
+
+- While Mark changes is on, deleted words and paragraphs stay on screen crossed out in the revision color, and View > Deleted text hides them. Printed pages and exports leave them out, and lines that only lost words still get their revision asterisk. Clear marks removes them.
+- Revision marks no longer color the character beside a deletion.
+
 ## 1.1.0 — 2026-11-25
 
 - Automatic updates: Slate checks for a new version when it starts and every three hours, and shows a message with Update Now, Later and Skip This Version. Updates are downloaded, checked against their signature and checksum, and installed with Install and Restart. Help > Check for updates checks by hand and sets the update source.

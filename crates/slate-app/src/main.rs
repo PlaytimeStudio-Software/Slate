@@ -76,6 +76,7 @@ enum Action {
     Spelling,
     Focus,
     Typewriter,
+    ShowDeleted,
     Mode(story::Mode),
     Split,
     Marking,
@@ -609,6 +610,7 @@ impl App {
                 for block in &mut script.blocks {
                     block.clear_revisions();
                 }
+                script.removed_end.clear();
             }),
             Action::SceneNumbers => self.editor.edit_script(|script| script.options.scene_numbers = !script.options.scene_numbers),
             Action::LockScenes => self.editor.edit_script(|script| {
@@ -646,6 +648,7 @@ impl App {
             }
             Action::Split => self.split = !self.split,
             Action::Typewriter => self.settings.typewriter = !self.settings.typewriter,
+            Action::ShowDeleted => self.settings.show_deleted = !self.settings.show_deleted,
             Action::Find => {
                 self.finding = true;
                 self.find_focus = true;
@@ -762,6 +765,7 @@ impl App {
                 group(ui, "Writing", |ui| pick(ui, &mut chosen, &[
                     (Icon::Navigator, "Focus mode", Action::Focus, self.focus, true),
                     (Icon::Elements, "Typewriter", Action::Typewriter, self.settings.typewriter, true),
+                    (Icon::Deleted, "Deleted text", Action::ShowDeleted, self.settings.show_deleted, true),
                     (Icon::Characters, "Statistics", Action::Show(Modal::Statistics), false, true),
                 ]));
                 group(ui, "Window", |ui| pick(ui, &mut chosen, &[
@@ -2126,6 +2130,7 @@ impl eframe::App for App {
         self.editor.smart_dashes = self.settings.smart_dashes;
         self.pages.spelling = self.settings.spelling;
         self.pages.typewriter = self.settings.typewriter;
+        self.pages.layout.show_deleted = self.settings.show_deleted;
         if let Some((end, start, minutes)) = self.sprint {
             if ui.input(|input| input.time) >= end {
                 self.sprint = None;

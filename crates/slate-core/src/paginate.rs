@@ -11,11 +11,14 @@ pub struct Entry {
     pub starts: Vec<usize>,
     pub line: usize,
     pub number: Option<String>,
+    /// The revision set of text deleted from each line, which still earns the line its mark.
+    pub gaps: Vec<Option<usize>>,
 }
 
 impl Entry {
     pub fn revision(&self, line: usize) -> Option<usize> {
-        self.styles.get(line).and_then(|styles| line_revision(styles))
+        let marked = self.styles.get(line).and_then(|styles| line_revision(styles));
+        marked.max(self.gaps.get(line).copied().flatten())
     }
 }
 
@@ -96,7 +99,7 @@ impl Builder {
 fn cue(lines: Vec<String>) -> Entry {
     let count = lines.len();
     let styles = lines.iter().map(|line| vec![Style::default(); line.chars().count()]).collect();
-    Entry { index: None, kind: CHARACTER.to_string(), settings: screenplay_settings(CHARACTER, false), styles, lines, starts: vec![0; count], line: 0, number: None }
+    Entry { index: None, kind: CHARACTER.to_string(), settings: screenplay_settings(CHARACTER, false), styles, lines, starts: vec![0; count], line: 0, number: None, gaps: vec![None; count] }
 }
 
 fn displayed(script: &Script, index: usize) -> (String, String) {
@@ -120,10 +123,19 @@ fn block_entry(script: &Script, index: usize) -> Entry {
         (true, false) => Style::default(),
         (false, _) => block.style_at(0),
     };
+    let removed = block.removed.iter().filter_map(|ghost| ghost.revision).max();
+    let gaps = (0..rows.len())
+        .map(|row| {
+            let within = rows[row].start..rows.get(row + 1).map_or(usize::MAX, |next| next.start);
+            let deleted = block.deleted.iter().filter(|deletion| within.contains(&deletion.at)).map(|deletion| usize::from(deletion.set)).max();
+            if row == 0 { deleted.max(removed) } else { deleted }
+        })
+        .collect();
     Entry {
         index: Some(index),
         kind: block.kind.clone(),
         settings,
+        gaps,
         styles: rows.iter().map(|row| (row.start..row.start + row.text.chars().count()).map(style).collect()).collect(),
         starts: rows.iter().map(|row| row.start).collect(),
         lines: rows.into_iter().map(|row| row.text).collect(),
@@ -240,6 +252,7 @@ pub fn paginate(script: &Script, include_outline: bool) -> Pagination {
                 head.lines = entry.lines.drain(..fit).collect();
                 head.starts = entry.starts.drain(..fit).collect();
                 head.styles = entry.styles.drain(..fit).collect();
+                head.gaps = entry.gaps.drain(..fit).collect();
                 builder.add(head, 0);
             }
             let more = speech.is_some() && fit > 0;

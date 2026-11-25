@@ -83,7 +83,7 @@ Each phase ends with its features covered by tests in the crate that owns them a
 - Revision marks cover only the changed words: the asterisk goes beside the lines that changed and revised text is shown in the revision color. Final Draft files carry the marks per text run, and revision colors are read from the file.
 - Checked against a real Final Draft file (Version 4): elements, scene numbers and revision sets import correctly.
 - Waiting on a Final Draft sample that contains a script note, a tagged item and locked pages: the round trip of paragraph notes, tags and locked pages. The first sample had none of these, so their layout in the file is still unconfirmed.
-- Not done: keeping deleted text visible as in a word processor's track changes.
+- Done: while Mark changes is on, deleted words and paragraphs stay on screen crossed out in the revision color (View > Deleted text hides them); printed pages and exports leave them out and keep the line's asterisk.
 
 ### Phase 8: Updates (done)
 - Done: Slate checks a signed `latest.json` on the Huddle server at launch and every three hours, offers Update Now, Later and Skip This Version, checks the download's checksum and runs the setup on Install and Restart. `build/publish-update.cjs` signs and publishes a release.

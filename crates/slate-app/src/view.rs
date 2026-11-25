@@ -3,7 +3,7 @@ use crate::icons::{self, Icon};
 use crate::spelling::{self, Speller};
 use crate::suggest::candidates;
 use slate_core::layout::speaker;
-use slate_core::model::KINDS;
+use slate_core::model::{Block, Script, KINDS, SCENE_HEADING};
 use eframe::egui::{self, Align2, Color32, FontFamily, FontId, Key, Pos2, Rect, Sense, Stroke, Vec2};
 use slate_core::model::Style;
 use slate_core::paginate::{column, paginate, Pagination};
@@ -24,40 +24,122 @@ pub struct Line {
     pub styles: Vec<Style>,
     pub number: Option<String>,
     pub revision: Option<usize>,
+    offsets: Vec<usize>,
+    deleted: Vec<Option<u8>>,
+    end: usize,
 }
 
 #[derive(Default)]
 pub struct Layout {
-    revision: Option<u64>,
+    key: Option<(u64, bool)>,
     pub pagination: Pagination,
+    screen: Option<Pagination>,
     pub lines: Vec<Line>,
+    pub show_deleted: bool,
+}
+
+/// Where each character of a paragraph on screen comes from: its offset in the real paragraph, and the revision set if it is deleted text.
+struct Source {
+    block: Option<usize>,
+    characters: Vec<(usize, Option<u8>)>,
+}
+
+fn shown_with_deletions(script: &Script) -> (Script, Vec<Source>) {
+    let mut shown = Script { blocks: Vec::new(), removed_end: Vec::new(), ..script.clone() };
+    let mut sources = Vec::new();
+    let ghosts = |shown: &mut Script, removed: &[Block], sources: &mut Vec<Source>| {
+        for ghost in removed {
+            let set = ghost.revision.and_then(|set| u8::try_from(set).ok()).unwrap_or(0);
+            let kind = if ghost.kind == SCENE_HEADING { slate_core::model::ACTION.to_string() } else { ghost.kind.clone() };
+            let styles = (0..ghost.len()).map(|index| Style { revision: Some(set), ..ghost.styles.get(index).copied().unwrap_or_default() }).collect();
+            shown.blocks.push(Block { kind, text: ghost.text.clone(), styles, id: 0, scene_number: None, dual: false, revision: Some(usize::from(set)), ..Block::default() });
+            sources.push(Source { block: None, characters: (0..ghost.len()).map(|_| (0, Some(set))).collect() });
+        }
+    };
+    for (index, block) in script.blocks.iter().enumerate() {
+        ghosts(&mut shown, &block.removed, &mut sources);
+        let characters: Vec<char> = block.text.chars().collect();
+        let mut text = String::new();
+        let mut styles = Vec::new();
+        let mut map = Vec::new();
+        for at in 0..=characters.len() {
+            for deletion in block.deleted.iter().filter(|deletion| deletion.at == at) {
+                for character in deletion.text.chars() {
+                    text.push(character);
+                    styles.push(Style { revision: Some(deletion.set), ..Style::default() });
+                    map.push((at, Some(deletion.set)));
+                }
+            }
+            if let Some(character) = characters.get(at) {
+                text.push(*character);
+                styles.push(block.styles.get(at).copied().unwrap_or_default());
+                map.push((at, None));
+            }
+        }
+        let revision = block.revision.or_else(|| block.deleted.first().map(|deletion| usize::from(deletion.set)));
+        shown.blocks.push(Block { text, styles, revision, deleted: Vec::new(), removed: Vec::new(), ..block.clone() });
+        sources.push(Source { block: Some(index), characters: map });
+    }
+    ghosts(&mut shown, &script.removed_end, &mut sources);
+    (shown, sources)
 }
 
 impl Layout {
     pub fn refresh(&mut self, editor: &Editor) {
-        if self.revision == Some(editor.revision) {
+        let script = &editor.script;
+        let marked = self.show_deleted && (!script.removed_end.is_empty() || script.blocks.iter().any(|block| !block.deleted.is_empty() || !block.removed.is_empty()));
+        if self.key == Some((editor.revision, marked)) {
             return;
         }
-        self.revision = Some(editor.revision);
-        self.pagination = paginate(&editor.script, false);
+        self.key = Some((editor.revision, marked));
+        self.pagination = paginate(script, false);
+        let sources = if marked {
+            let (shown, sources) = shown_with_deletions(script);
+            self.screen = Some(paginate(&shown, false));
+            Some(sources)
+        } else {
+            self.screen = None;
+            None
+        };
         self.lines.clear();
-        for (page, contents) in self.pagination.pages.iter().enumerate() {
+        for (page, contents) in self.screen.as_ref().unwrap_or(&self.pagination).pages.iter().enumerate() {
             for entry in &contents.entries {
                 for (offset, text) in entry.lines.iter().enumerate() {
+                    let first = entry.starts[offset];
+                    let count = text.chars().count();
+                    let (block, offsets, deleted, start, end) = match (entry.index, &sources) {
+                        (Some(index), Some(sources)) => {
+                            let source = &sources[index];
+                            let length = source.block.map_or(0, |block| script.blocks[block].len());
+                            let at = |position: usize| source.characters.get(position).copied().unwrap_or((length, None));
+                            let cells: Vec<(usize, Option<u8>)> = (first..first + count).map(at).collect();
+                            let start = at(first).0;
+                            let end = cells.iter().rev().find(|(_, deleted)| deleted.is_none()).map_or(start, |(offset, _)| offset + 1);
+                            (source.block, cells.iter().map(|cell| cell.0).collect(), cells.iter().map(|cell| cell.1).collect(), start, end)
+                        }
+                        (index, _) => (index, (first..first + count).collect(), vec![None; count], first, first + count),
+                    };
                     self.lines.push(Line {
                         page,
                         row: entry.line - 1 + offset,
                         column: column(entry, text),
-                        block: entry.index,
-                        start: entry.starts[offset],
+                        block,
+                        start,
                         text: text.clone(),
                         styles: entry.styles[offset].clone(),
                         number: entry.number.clone().filter(|_| offset == 0),
                         revision: entry.revision(offset),
+                        offsets,
+                        deleted,
+                        end,
                     });
                 }
             }
         }
+    }
+
+    pub fn screen(&self) -> &Pagination {
+        self.screen.as_ref().unwrap_or(&self.pagination)
     }
 
     fn line_of(&self, position: Pos) -> Option<usize> {
@@ -72,14 +154,14 @@ impl Layout {
 
     fn cell(&self, position: Pos) -> Option<(usize, usize, usize)> {
         let line = &self.lines[self.line_of(position)?];
-        let within = position.offset.saturating_sub(line.start).min(line.text.chars().count());
+        let within = (0..line.offsets.len()).find(|index| line.deleted[*index].is_none() && line.offsets[*index] >= position.offset).unwrap_or(line.offsets.len());
         Some((line.page, line.row, line.column + within))
     }
 
     fn position_in(&self, index: usize, column: usize) -> Pos {
         let line = &self.lines[index];
-        let within = column.saturating_sub(line.column).min(line.text.chars().count());
-        Pos { block: line.block.unwrap_or(0), offset: line.start + within }
+        let within = column.saturating_sub(line.column);
+        Pos { block: line.block.unwrap_or(0), offset: line.offsets.get(within).copied().unwrap_or(line.end) }
     }
 
     fn vertical(&self, from: Pos, column: usize, down: bool) -> Option<Pos> {
@@ -353,7 +435,7 @@ impl PageView {
         ui.painter().rect_filled(ui.available_rect_before_wrap(), 0.0, palette.field);
         egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
             self.layout.refresh(editor);
-            let count = self.layout.pagination.pages.len();
+            let count = self.layout.screen().pages.len();
             let content = Vec2::new(page_size.x + 48.0, count as f32 * (page_size.y + GAP) + GAP);
             let (area, _) = ui.allocate_exact_size(Vec2::new(content.x.max(ui.available_width()), content.y), Sense::hover());
             let response = ui.interact(area, id, Sense::click_and_drag());
@@ -447,7 +529,7 @@ impl PageView {
             let painter = ui.painter();
             let font_size = inch / 6.0;
             let selection = editor.selection();
-            for page in 0..self.layout.pagination.pages.len() {
+            for page in 0..self.layout.screen().pages.len() {
                 let rect = page_rect(page);
                 if !ui.is_rect_visible(rect.expand(8.0)) {
                     continue;
@@ -455,7 +537,7 @@ impl PageView {
                 painter.rect_filled(rect.translate(Vec2::new(0.0, 2.0)).expand(1.5), 2.0, palette.shadow);
                 painter.rect_filled(rect, 0.0, palette.paper);
                 if page > 0 {
-                    let label = format!("{}.", self.layout.pagination.pages[page].number);
+                    let label = format!("{}.", self.layout.screen().pages[page].number);
                     painter.text(rect.min + Vec2::new(LEFT_MARGIN + 6.0, 0.5) * inch, Align2::RIGHT_TOP, label, FontId::new(font_size, family(&Style::default())), palette.ink);
                 }
             }
@@ -475,17 +557,19 @@ impl PageView {
                 if let (Some((from, to)), Some(block)) = (selection, line.block) {
                     let first = if block > from.block { 0 } else { from.offset };
                     let last = if block < to.block { usize::MAX } else { to.offset };
-                    let begin = first.saturating_sub(line.start).min(width);
-                    let end = if last == usize::MAX { width + 1 } else { last.saturating_sub(line.start).min(width) };
-                    if (from.block..=to.block).contains(&block) && last >= line.start && end > begin {
-                        let highlight = Rect::from_min_size(at + Vec2::new(begin as f32 * cell.x, 0.0), Vec2::new((end - begin) as f32 * cell.x, cell.y));
-                        painter.rect_filled(highlight, 0.0, palette.selection);
+                    if (from.block..=to.block).contains(&block) && last >= line.start {
+                        let chosen = |index: usize| line.deleted.get(index).is_some_and(Option::is_none) && line.offsets.get(index).is_some_and(|offset| (first..last).contains(offset));
+                        let through = if last == usize::MAX { width + 1 } else { width };
+                        for index in (0..through).filter(|index| *index >= width || chosen(*index)) {
+                            painter.rect_filled(Rect::from_min_size(at + Vec2::new(index as f32 * cell.x, 0.0), cell), 0.0, palette.selection);
+                        }
                     }
                 }
                 let mut start = 0;
                 while start < width {
                     let style = line.styles.get(start).copied().unwrap_or_default();
-                    let end = (start..width).find(|index| line.styles.get(*index).copied().unwrap_or_default() != style).unwrap_or(width);
+                    let gone = line.deleted.get(start).copied().flatten();
+                    let end = (start..width).find(|index| line.styles.get(*index).copied().unwrap_or_default() != style || line.deleted.get(*index).copied().flatten() != gone).unwrap_or(width);
                     let span = Rect::from_min_max(at + Vec2::new(start as f32 * cell.x, 0.0), at + Vec2::new(end as f32 * cell.x, cell.y));
                     if style.highlight {
                         painter.rect_filled(span, 0.0, palette.highlight);
@@ -500,12 +584,17 @@ impl PageView {
                     if style.strike {
                         painter.hline(span.x_range(), span.center().y, Stroke::new(1.0, palette.ink));
                     }
+                    if gone.is_some() {
+                        painter.hline(span.x_range(), span.center().y, Stroke::new(1.2, ink));
+                    }
                     start = end;
                 }
                 if let (true, Some(block)) = (spell, block) {
-                    let offset = line.start;
                     for (from, to) in spelling::words(&line.text) {
-                        let word: String = block.text.chars().skip(offset + from).take(to - from).collect();
+                        if line.deleted[from..to].iter().any(Option::is_some) {
+                            continue;
+                        }
+                        let word: String = block.text.chars().skip(line.offsets[from]).take(to - from).collect();
                         if word.chars().count() == to - from && self.speller.wrong(&word, &editor.script.dictionary) {
                             let (left, right) = (at.x + from as f32 * cell.x, at.x + to as f32 * cell.x);
                             let y = rect.bottom() - 0.5;
@@ -584,5 +673,35 @@ impl PageView {
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use slate_core::model::{Deletion, ACTION};
+
+    #[test]
+    fn deleted_text_shows_on_screen_but_not_on_the_printed_pages() {
+        let mut block = Block::new(ACTION, "The beam sweeps.");
+        block.deleted.push(Deletion { at: 4, text: "quiet ".into(), set: 1 });
+        let next = Block { removed: vec![Block::new(ACTION, "A gull cries.")], ..Block::new(ACTION, "Waves.") };
+        let editor = Editor::new(Script { blocks: vec![block, next], ..Script::default() });
+        let mut layout = Layout { show_deleted: true, ..Layout::default() };
+        layout.refresh(&editor);
+        let texts: Vec<(&str, Option<usize>)> = layout.lines.iter().map(|line| (line.text.as_str(), line.block)).collect();
+        assert_eq!(texts, vec![("The quiet beam sweeps.", Some(0)), ("A gull cries.", None), ("Waves.", Some(1))]);
+        assert_eq!(slate_core::paginate::page_text(&layout.pagination.pages[0]).iter().filter(|line| !line.trim().is_empty()).count(), 2);
+        let column = layout.lines[0].column;
+        assert_eq!(layout.cell(Pos { block: 0, offset: 4 }), Some((0, layout.lines[0].row, column + 10)));
+        assert_eq!(layout.position_in(0, column + 6), Pos { block: 0, offset: 4 });
+        assert_eq!(layout.position_in(0, column + 12), Pos { block: 0, offset: 6 });
+        let saved = Script::from_json(&editor.script.to_json()).unwrap();
+        let mut reopened = Layout { show_deleted: true, ..Layout::default() };
+        reopened.refresh(&Editor::new(saved));
+        assert!(reopened.lines[1].deleted.iter().all(Option::is_some));
+        layout.show_deleted = false;
+        layout.refresh(&editor);
+        assert_eq!(layout.lines.iter().map(|line| line.text.as_str()).collect::<Vec<_>>(), vec!["The beam sweeps.", "Waves."]);
     }
 }

@@ -149,3 +149,14 @@ fn scene_cards_print_three_to_a_page() {
     assert_eq!(text.matches("/Type /Page ").count(), script.scenes().len().div_ceil(3));
     assert!(text.contains("(1. INT. LIGHTHOUSE GALLERY - NIGHT) Tj"));
 }
+
+#[test]
+fn lines_that_lost_words_keep_their_revision_mark() {
+    let mut block = Block::new(ACTION, "The beam sweeps the water.");
+    block.deleted.push(Deletion { at: 9, text: "slowly ".into(), set: 1 });
+    let next = Block { removed: vec![Block { revision: Some(2), ..Block::new(ACTION, "A gull cries.") }], ..Block::new(ACTION, "Waves.") };
+    let script = Script { blocks: vec![block, next, Block::new(ACTION, "Rain.")], ..Script::default() };
+    let pagination = paginate(&script, false);
+    let marks: Vec<Option<usize>> = pagination.pages[0].entries.iter().map(|entry| entry.revision(0)).collect();
+    assert_eq!(marks, vec![Some(1), Some(2), None]);
+}

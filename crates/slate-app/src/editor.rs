@@ -587,6 +587,7 @@ impl Editor {
         if *seen == self.revision {
             return;
         }
+        let Ok(mark) = u8::try_from(set) else { return };
         let same = |left: &Block, right: &Block| left.kind == right.kind && left.text == right.text && left.styles == right.styles;
         let after = &self.script.blocks;
         let prefix = before.iter().zip(after).take_while(|(left, right)| same(left, right)).count();
@@ -595,19 +596,27 @@ impl Editor {
         let old_end = before.len() - suffix;
         let olds: Vec<Block> = (prefix..old_end).map(|index| before[index].clone()).collect();
         let unmarked: Vec<Block> = self.script.blocks[prefix..end].to_vec();
+        // A paragraph split by Enter shows up as text leaving one paragraph; that text was moved, not deleted.
+        let split = end - prefix > olds.len();
         for (offset, block) in self.script.blocks[prefix..end].iter_mut().enumerate() {
-            if block.text.trim().is_empty() {
-                continue;
-            }
             let Some(old) = olds.get(offset).filter(|old| old.kind == block.kind) else {
-                block.mark_revised(0, block.len(), set);
+                if !block.text.trim().is_empty() {
+                    block.mark_revised(0, block.len(), set);
+                }
                 continue;
             };
             let key = |block: &Block| block.text.chars().zip(block.styles.iter().map(Style::looks)).collect::<Vec<_>>();
             let (was, now) = (key(old), key(block));
             let start = was.iter().zip(&now).take_while(|(left, right)| left == right).count();
             let tail = was[start..].iter().rev().zip(now[start..].iter().rev()).take_while(|(left, right)| left == right).count();
-            let (mut start, mut finish) = (start, now.len() - tail);
+            let (old_finish, new_finish) = (was.len() - tail, now.len() - tail);
+            if !split {
+                record_deletion(block, old, start, old_finish, new_finish, mark);
+            }
+            if block.text.trim().is_empty() {
+                continue;
+            }
+            let (mut start, mut finish) = (start, new_finish);
             // A pure insertion can be placed several ways; move it left so it starts where the writer typed a whole word.
             if finish - start == now.len().saturating_sub(was.len()) {
                 let size = finish - start;
@@ -623,14 +632,29 @@ impl Editor {
             }
             if start < finish {
                 block.mark_revised(start, finish, set);
-            } else if was != now {
-                // Only text was removed here, so the character beside the gap carries the mark.
-                let at = start.min(now.len().saturating_sub(1));
-                block.mark_revised(at, at + 1, set);
             }
         }
+        let kept: String = self.script.blocks[prefix..end].iter().map(|block| block.text.as_str()).collect();
+        let mut gone: Vec<Block> = Vec::new();
+        for old in olds.iter().skip(end - prefix) {
+            gone.extend(old.removed.iter().cloned());
+            let original = old.styles.iter().any(|style| style.revision != Some(mark)) || old.styles.len() < old.len();
+            // Backspace at the start of a paragraph joins it to the one before; its text lives on there.
+            if original && !old.text.trim().is_empty() && !kept.contains(&old.text) {
+                gone.push(Block { removed: Vec::new(), deleted: Vec::new(), revision: Some(set), ..old.clone() });
+            }
+        }
+        let removed = !gone.is_empty();
+        if removed {
+            let target = match self.script.blocks.get_mut(end) {
+                Some(block) => &mut block.removed,
+                None => &mut self.script.removed_end,
+            };
+            gone.append(target);
+            *target = gone;
+        }
         // The page layout is rebuilt when the revision counter moves, so new marks have to move it too.
-        if self.script.blocks[prefix..end] != unmarked[..] {
+        if removed || self.script.blocks[prefix..end] != unmarked[..] {
             self.revision += 1;
         }
         self.baseline = Some((self.revision, self.script.blocks.clone()));
@@ -661,6 +685,39 @@ impl Editor {
         let block = self.script.blocks.len() - 2;
         self.anchor = Some(Pos { block, offset: 0 });
         self.caret = Pos { block, offset: length(heading) };
+    }
+}
+
+/// Keeps the text that `old[start..old_finish]` lost when it became `block[start..new_finish]`, and moves earlier deletions with the edit.
+/// Text added under the same revision set is dropped instead, as it was never part of the marked draft.
+fn record_deletion(block: &mut Block, old: &Block, start: usize, old_finish: usize, new_finish: usize, mark: u8) {
+    let text: String = old.text.chars().zip(old.styles.iter().map(Some).chain(std::iter::repeat(None))).skip(start).take(old_finish - start).filter(|(_, style)| style.is_none_or(|style| style.revision != Some(mark))).map(|(character, _)| character).collect();
+    let mut deletions: Vec<(usize, u8, Deletion)> = std::mem::take(&mut block.deleted)
+        .into_iter()
+        .map(|mut deletion| {
+            let order = if deletion.at <= start {
+                0
+            } else if deletion.at >= old_finish {
+                deletion.at = deletion.at - old_finish + new_finish;
+                2
+            } else {
+                deletion.at = start;
+                2
+            };
+            (deletion.at, order, deletion)
+        })
+        .collect();
+    if !text.is_empty() {
+        deletions.push((start, 1, Deletion { at: start, text, set: mark }));
+    }
+    deletions.sort_by_key(|(at, order, _)| (*at, *order));
+    let length = block.len();
+    for (_, _, mut deletion) in deletions {
+        deletion.at = deletion.at.min(length);
+        match block.deleted.last_mut() {
+            Some(last) if last.at == deletion.at && last.set == deletion.set => last.text.push_str(&deletion.text),
+            _ => block.deleted.push(deletion),
+        }
     }
 }
 
@@ -849,6 +906,103 @@ mod tests {
         }
         let marked: String = editor.script.blocks[0].text.chars().zip(&editor.script.blocks[0].styles).filter(|(_, style)| style.revision.is_some()).map(|(character, _)| character).collect();
         assert_eq!(marked, " quietly");
+    }
+
+    fn marking(texts: &[&str]) -> Editor {
+        let blocks = texts.iter().map(|text| Block::new(ACTION, text)).collect();
+        let mut editor = Editor::new(Script { blocks, ..Script::default() });
+        editor.script.options.marking = Some(0);
+        editor.track_revisions();
+        editor
+    }
+
+    fn deletions(editor: &Editor, block: usize) -> Vec<(usize, String)> {
+        editor.script.blocks[block].deleted.iter().map(|deletion| (deletion.at, deletion.text.clone())).collect()
+    }
+
+    #[test]
+    fn backspace_and_delete_keep_the_removed_words_in_reading_order() {
+        let mut editor = marking(&["The quiet beam sweeps."]);
+        editor.set_caret(Pos { block: 0, offset: 10 }, false);
+        for _ in 0..6 {
+            editor.erase(false);
+            editor.track_revisions();
+        }
+        assert_eq!(editor.script.blocks[0].text, "The beam sweeps.");
+        assert_eq!(deletions(&editor, 0), vec![(4, "quiet ".to_string())]);
+        editor.set_caret(Pos { block: 0, offset: 9 }, false);
+        for _ in 0..7 {
+            editor.erase(true);
+            editor.track_revisions();
+        }
+        assert_eq!(editor.script.blocks[0].text, "The beam ");
+        assert_eq!(deletions(&editor, 0), vec![(4, "quiet ".to_string()), (9, "sweeps.".to_string())]);
+    }
+
+    #[test]
+    fn replacing_a_selection_keeps_the_old_words_and_deleting_new_words_keeps_nothing() {
+        let mut editor = marking(&["The beam sweeps."]);
+        editor.select(Pos { block: 0, offset: 4 }, Pos { block: 0, offset: 8 });
+        editor.insert("light");
+        editor.track_revisions();
+        assert_eq!(deletions(&editor, 0), vec![(4, "beam".to_string())]);
+        editor.set_caret(Pos { block: 0, offset: 0 }, false);
+        editor.insert("Now ");
+        editor.track_revisions();
+        assert_eq!(deletions(&editor, 0), vec![(8, "beam".to_string())]);
+        for _ in 0..4 {
+            editor.erase(false);
+            editor.track_revisions();
+        }
+        assert_eq!(editor.script.blocks[0].text, "The light sweeps.");
+        assert_eq!(deletions(&editor, 0), vec![(4, "beam".to_string())]);
+    }
+
+    #[test]
+    fn deleted_paragraphs_are_kept_before_the_next_one() {
+        let mut editor = marking(&["One.", "Two.", "Three."]);
+        editor.select(Pos { block: 0, offset: 4 }, Pos { block: 1, offset: 4 });
+        editor.erase(false);
+        editor.track_revisions();
+        let texts: Vec<&str> = editor.script.blocks.iter().map(|block| block.text.as_str()).collect();
+        assert_eq!(texts, vec!["One.", "Three."]);
+        assert_eq!(editor.script.blocks[1].removed.iter().map(|block| block.text.as_str()).collect::<Vec<_>>(), vec!["Two."]);
+        editor.select(Pos { block: 0, offset: 4 }, Pos { block: 1, offset: 6 });
+        editor.erase(false);
+        editor.track_revisions();
+        assert_eq!(editor.script.removed_end.iter().map(|block| block.text.as_str()).collect::<Vec<_>>(), vec!["Two.", "Three."]);
+    }
+
+    #[test]
+    fn splitting_and_joining_paragraphs_deletes_nothing() {
+        let mut editor = marking(&["One two.", "Three."]);
+        editor.set_caret(Pos { block: 0, offset: 3 }, false);
+        editor.enter();
+        editor.track_revisions();
+        editor.set_caret(Pos { block: 2, offset: 0 }, false);
+        editor.erase(false);
+        editor.track_revisions();
+        assert!(editor.script.blocks.iter().all(|block| block.deleted.is_empty() && block.removed.is_empty()));
+        assert!(editor.script.removed_end.is_empty());
+    }
+
+    #[test]
+    fn retyping_the_end_of_a_paragraph_marks_only_the_new_words() {
+        let mut editor = marking(&["Waves hammer the rocks far below."]);
+        editor.set_caret(Pos { block: 0, offset: 33 }, false);
+        for _ in 0..11 {
+            editor.erase(false);
+            editor.track_revisions();
+        }
+        for letter in [" ", "b", "e", "l", "o", "w", "."] {
+            editor.insert(letter);
+            editor.track_revisions();
+        }
+        let block = &editor.script.blocks[0];
+        let marked: String = block.text.chars().zip(&block.styles).filter(|(_, style)| style.revision.is_some()).map(|(character, _)| character).collect();
+        assert_eq!(block.text, "Waves hammer the rocks below.");
+        assert_eq!(marked, " below.");
+        assert_eq!(deletions(&editor, 0), vec![(22, " far below.".to_string())]);
     }
 
     #[test]

@@ -99,6 +99,21 @@ pub struct Block {
     pub revision: Option<usize>,
     #[serde(skip_serializing_if = "is_false")]
     pub omitted: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub deleted: Vec<Deletion>,
+    /// Paragraphs deleted just before this one while changes were marked.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<Block>,
+}
+
+/// Text taken out of a paragraph while changes were marked, kept so it can be shown crossed out.
+/// `at` is the character offset in the paragraph's current text where the text used to be.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Deletion {
+    pub at: usize,
+    pub text: String,
+    pub set: u8,
 }
 
 fn is_zero(value: &u32) -> bool {
@@ -221,6 +236,8 @@ impl Block {
 
     pub fn clear_revisions(&mut self) {
         self.revision = None;
+        self.deleted.clear();
+        self.removed.clear();
         for style in &mut self.styles {
             style.revision = None;
         }
@@ -372,6 +389,9 @@ pub struct Script {
     pub tags: Vec<Tag>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub locked_pages: Vec<(String, u32, usize)>,
+    /// Paragraphs deleted from the end of the script while changes were marked.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub removed_end: Vec<Block>,
 }
 
 pub struct Scene {
@@ -408,6 +428,12 @@ impl Script {
     pub fn normalize(&mut self) {
         for block in &mut self.blocks {
             block.normalize();
+            for removed in &mut block.removed {
+                removed.normalize();
+            }
+        }
+        for removed in &mut self.removed_end {
+            removed.normalize();
         }
         self.ensure_ids();
     }
