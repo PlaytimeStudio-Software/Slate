@@ -43,6 +43,7 @@ pub struct Settings {
     pub spelling: bool,
     pub typewriter: bool,
     pub show_deleted: bool,
+    pub narrator_voice: String,
     pub update_source: String,
     pub update_auto: bool,
     pub update_skipped: String,
@@ -57,7 +58,7 @@ pub enum Appearance {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { appearance: Appearance::System, accent: 0, navigator: true, notes: true, welcome: true, zoom: 1.0, recent: Vec::new(), parentheses: true, smart_quotes: false, smart_dashes: false, spelling: true, typewriter: false, show_deleted: true, update_source: crate::update::DEFAULT_SOURCE.to_string(), update_auto: true, update_skipped: String::new() }
+        Self { appearance: Appearance::System, accent: 0, navigator: true, notes: true, welcome: true, zoom: 1.0, recent: Vec::new(), parentheses: true, smart_quotes: false, smart_dashes: false, spelling: true, typewriter: false, show_deleted: true, narrator_voice: String::new(), update_source: crate::update::DEFAULT_SOURCE.to_string(), update_auto: true, update_skipped: String::new() }
     }
 }
 

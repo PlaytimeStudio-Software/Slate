@@ -379,6 +379,8 @@ pub struct Script {
     pub custom_elements: Vec<CustomElement>,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub character_colors: std::collections::BTreeMap<String, [u8; 3]>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub character_voices: std::collections::BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub dictionary: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]

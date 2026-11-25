@@ -560,6 +560,9 @@ impl Editor {
     pub fn rename_character(&mut self, old: &str, new: &str) -> usize {
         let search = Search { find: old.to_string(), replace: new.to_uppercase(), match_case: false, whole_word: true };
         let count = self.replace_all(&search);
+        if let Some(voice) = self.script.character_voices.remove(old) {
+            self.script.character_voices.insert(new.to_uppercase(), voice);
+        }
         if let Some(color) = self.script.character_colors.remove(old) {
             self.script.character_colors.insert(new.to_uppercase(), color);
         }
@@ -845,9 +848,11 @@ mod tests {
         let blocks = vec![Block::new(ACTION, "Ellis waits."), Block::new(CHARACTER, "ELLIS (V.O.)"), Block::new(DIALOGUE, "Hi.")];
         let mut editor = Editor::new(Script { blocks, ..Script::default() });
         editor.script.character_colors.insert("ELLIS".into(), [1, 2, 3]);
+        editor.script.character_voices.insert("ELLIS".into(), "Zira".into());
         assert_eq!(editor.rename_character("ELLIS", "Mara"), 2);
         assert_eq!(kinds(&editor)[..2], [pair(ACTION, "MARA waits."), pair(CHARACTER, "MARA (V.O.)")]);
         assert_eq!(editor.script.character_colors.get("MARA"), Some(&[1, 2, 3]));
+        assert_eq!(editor.script.character_voices.get("MARA").map(String::as_str), Some("Zira"));
     }
 
     #[test]

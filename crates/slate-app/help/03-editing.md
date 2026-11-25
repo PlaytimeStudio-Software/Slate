@@ -17,7 +17,7 @@ Words Slate does not know are underlined. Right-click one for suggestions, or to
 
 ## Characters
 
-**Tools > Characters** lists every speaking character. Rename a character there to change every cue at once, or give their cues a color.
+**Tools > Characters** lists every speaking character. Rename a character there to change every cue at once, give their cues a color, or choose the voice their dialogue is read in.
 
 ## Notes
 

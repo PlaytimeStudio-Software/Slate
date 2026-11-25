@@ -258,6 +258,47 @@ fn dialog<R>(context: &egui::Context, window: egui::Window<'_>, title: &str, con
     closed
 }
 
+fn voice_choice(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, voice: &mut String, installed: Option<&[String]>, default: &str) {
+    let shown = if voice.is_empty() { default.to_string() } else { voice.clone() };
+    egui::ComboBox::from_id_salt(id).width(190.0).selected_text(shown).show_ui(ui, |ui| {
+        ui.selectable_value(voice, String::new(), default);
+        match installed {
+            None => {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.weak("Reading the Windows voices...");
+                });
+            }
+            Some([]) => {
+                ui.weak("No other voices are installed in Windows.");
+            }
+            Some(names) => {
+                for name in names {
+                    ui.selectable_value(voice, name.clone(), name.as_str());
+                }
+            }
+        }
+    });
+}
+
+/// The script as (voice, words) pairs: dialogue in its character's voice, everything else in the narrator's.
+fn spoken(script: &Script, range: std::ops::Range<usize>, narrator: &str) -> Vec<(String, String)> {
+    let voice_of = |cue: &str| script.character_voices.get(&slate_core::layout::speaker(cue)).cloned().unwrap_or_else(|| narrator.to_string());
+    let mut speaker = script.blocks[..range.start].iter().rev().take_while(|block| block.kind != SCENE_HEADING).find(|block| block.kind == CHARACTER).map_or_else(|| narrator.to_string(), |block| voice_of(&block.text));
+    let mut parts = Vec::new();
+    for block in script.blocks[range].iter().filter(|block| !block.text.trim().is_empty()) {
+        if block.kind == CHARACTER {
+            speaker = voice_of(&block.text);
+            parts.push((narrator.to_string(), format!("{}.", slate_core::layout::speaker(&block.text).to_lowercase())));
+        } else if block.kind == DIALOGUE {
+            parts.push((speaker.clone(), block.text.clone()));
+        } else {
+            parts.push((narrator.to_string(), block.text.clone()));
+        }
+    }
+    parts
+}
+
 fn modal_window(title: &str) -> egui::Window<'static> {
     egui::Window::new(title.to_string()).anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
 }
@@ -1301,9 +1342,15 @@ impl App {
             Modal::ReadAloud => {
                 let mut request = None;
                 let speaking = self.reader.speaking();
+                let installed = speech::voices(ui.ctx());
+                let mut narrator = self.settings.narrator_voice.clone();
                 if dialog(ui.ctx(), modal_window("Read aloud"), "Read aloud", |ui| {
-                    ui.set_width(360.0);
-                    ui.weak("Reads with the computer's built-in voice.");
+                    ui.set_width(400.0);
+                    ui.horizontal(|ui| {
+                        ui.label("Narrator");
+                        voice_choice(ui, "narrator", &mut narrator, installed, "Windows default");
+                    });
+                    ui.weak("The narrator reads headings, action, cues and parentheticals. Give a character their own voice in Tools > Characters.");
                     ui.horizontal(|ui| {
                         if ui.button("Current scene").clicked() {
                             request = Some(0);
@@ -1327,6 +1374,7 @@ impl App {
                 }) {
                     next = Some((Modal::None, None));
                 }
+                self.settings.narrator_voice = narrator;
                 if let Some(scope) = request {
                     let script = &self.editor.script;
                     let caret = self.editor.caret.block;
@@ -1336,10 +1384,8 @@ impl App {
                         (1, _) => caret..script.blocks.len(),
                         _ => 0..script.blocks.len(),
                     };
-                    let text: Vec<String> = script.blocks[range].iter().filter(|block| !block.text.trim().is_empty()).map(|block| {
-                        if block.kind == CHARACTER { format!("{}.", slate_core::layout::speaker(&block.text).to_lowercase()) } else { block.text.clone() }
-                    }).collect();
-                    if let Err(error) = self.reader.speak(&text.join("\n")) {
+                    let parts = spoken(script, range, &self.settings.narrator_voice);
+                    if let Err(error) = self.reader.speak(&parts) {
                         self.say(ui, error);
                     }
                 }
@@ -1703,13 +1749,15 @@ impl App {
                 cast.sort();
                 let mut rename = None;
                 let mut colors = self.editor.script.character_colors.clone();
+                let mut voices = self.editor.script.character_voices.clone();
+                let installed = speech::voices(ui.ctx());
                 if dialog(ui.ctx(), modal_window("Characters"), "Characters", |ui| {
-                    ui.set_width(560.0);
+                    ui.set_width(720.0);
                     if cast.is_empty() {
                         ui.label("Add a Character element to the script to build the cast list.");
                     }
                     egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
-                        egui::Grid::new("cast").num_columns(5).spacing([10.0, 8.0]).show(ui, |ui| {
+                        egui::Grid::new("cast").num_columns(6).spacing([10.0, 8.0]).show(ui, |ui| {
                             for (name, speeches, first) in &cast {
                                 ui.strong(name);
                                 ui.weak(counted(*speeches, "speech"));
@@ -1723,6 +1771,13 @@ impl App {
                                         colors.remove(name);
                                     }
                                 });
+                                let mut voice = voices.get(name).cloned().unwrap_or_default();
+                                voice_choice(ui, ("voice", name), &mut voice, installed, "Narrator's voice");
+                                if voice.is_empty() {
+                                    voices.remove(name);
+                                } else {
+                                    voices.insert(name.clone(), voice);
+                                }
                                 let field = self.renames.entry(name.clone()).or_insert_with(|| name.clone());
                                 ui.horizontal(|ui| {
                                     ui.add(egui::TextEdit::singleline(field).desired_width(140.0));
@@ -1745,6 +1800,9 @@ impl App {
                 }
                 if colors != self.editor.script.character_colors {
                     self.editor.edit_script(|script| script.character_colors = colors);
+                }
+                if voices != self.editor.script.character_voices {
+                    self.editor.edit_script(|script| script.character_voices = voices);
                 }
                 if let Some((old, new)) = rename {
                     let count = self.editor.rename_character(&old, &new);
@@ -2208,4 +2266,20 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native("Slate", options, Box::new(move |context| Ok(Box::new(App::new(context, argument)))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dialogue_is_read_in_its_characters_voice() {
+        let blocks = vec![Block::new(SCENE_HEADING, "INT. HOUSE - NIGHT"), Block::new(CHARACTER, "MARA (V.O.)"), Block::new(PARENTHETICAL, "(quietly)"), Block::new(DIALOGUE, "Run."), Block::new(CHARACTER, "BEN"), Block::new(DIALOGUE, "Where?")];
+        let mut script = Script { blocks, ..Script::default() };
+        script.character_voices.insert("MARA".into(), "Zira".into());
+        let parts = spoken(&script, 0..6, "David");
+        let pairs: Vec<(&str, &str)> = parts.iter().map(|(voice, words)| (voice.as_str(), words.as_str())).collect();
+        assert_eq!(pairs, vec![("David", "INT. HOUSE - NIGHT"), ("David", "mara."), ("David", "(quietly)"), ("Zira", "Run."), ("David", "ben."), ("David", "Where?")]);
+        assert_eq!(spoken(&script, 3..4, "David")[0].0, "Zira");
+    }
 }

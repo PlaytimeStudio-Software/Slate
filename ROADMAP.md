@@ -58,7 +58,7 @@ Each phase ends with its features covered by tests in the crate that owns them a
 ### Phase 5: Views and writing modes (done)
 - Focus mode (View tab or Ctrl+Shift+F) shows only the page; typewriter scrolling keeps the caret line in the middle of the window.
 - Statistics: pages, scenes, words, speaking parts, dialogue per character, interior/exterior and day/night splits, scene lengths.
-- Read aloud with Windows' own voice: current scene, from the caret, or the whole script. One voice for everyone; voices per character are not done.
+- Read aloud with Windows' own voice: current scene, from the caret, or the whole script. Each character can have their own voice, and a narrator voice reads the rest.
 - Sprint timer in the status bar with words written, and a summary when it ends.
 - Accessibility: the window exposes its controls to screen readers, and the page is announced as the screenplay text area. A full keyboard and contrast pass is still to do.
 - System clipboard support was switched on, so copy and paste now work with other programs.
