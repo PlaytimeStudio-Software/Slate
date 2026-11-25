@@ -1,19 +1,31 @@
 # Live collaboration design (Phase 9)
 
-Status: proposal. Nothing here is built yet; building starts once this design is approved.
+Status: proposal with the four open decisions settled (2026-11-25). Nothing here is built yet.
 
 ## What writers get
 
 Two or more people write in the same script at the same time, each on their own computer.
 
-- **File > Live session** opens a small window: **Your name**, **Room**, and **Connect**. Everyone who types the same room name is in the same session. The first person to connect hosts; the others join and receive the host's script.
+- **File > Live session** opens a small window with two ways in:
+  - **Through Huddle**: **Room** and **Connect**. Everyone who types the same room name is in the same session. The first person to connect hosts; the others join and receive the host's script. Signing in to Huddle happens in the web browser; see [Signing in](#signing-in-to-huddle).
+  - **On the local network**: the host presses **Start hosting** and reads out the **Address** (for example `192.168.1.20:7448`) and an eight-digit **Code**; a guest types both and presses **Join**. This works in the office without Huddle or the internet. Windows may ask the host to let Slate through the firewall.
+- **Your name** is shown to the others. With Huddle it comes from the Huddle account.
 - Each person has a color. Their caret and selection show on the page in that color with a name tag, and the Navigator shows a colored dot beside the scene each person is in.
 - Typing, new paragraphs, element changes, styles, scene moves on the scene cards, notes, beats, title page, revision sets and marks all reach everyone within a moment.
 - **Undo is your own.** Ctrl+Z takes back your last change, not a co-writer's.
 - A **Chat** tab in the right-hand panel, beside Script notes.
 - **Follow** next to a name keeps your view on that person's caret; **Following** stops it.
 - The host can tick **Guests can only watch** for a table read or a review.
-- The host presses **End session**; a guest presses **Leave** and keeps a copy of the script, which they can save under their own name.
+- The host presses **End session**; a guest presses **Leave**.
+
+### Guests cannot save
+
+Only the host's copy of the script is kept. While someone is a guest:
+
+- **Save**, **Save as**, every **Export** and **Print** are turned off, with "Only the host can save during a live session" as the hint. Ctrl+S does nothing but show that line in the status bar.
+- Slate does not keep five-minute versions of the shared script, and does not keep it as the last draft to reopen at launch.
+- Copy works inside Slate, but the clipboard is the only way text leaves the session; the host can turn on **Guests can only watch**, which also turns off copying.
+- When a guest leaves, or the session ends, the shared script closes and the guest's own draft from before they joined comes back, with its unsaved changes.
 
 ## What Forge3D already does
 
@@ -76,26 +88,56 @@ Marks stay with the writer who made the change. The writer's Slate works out the
 
 ### Joining, saving and reconnecting
 
-- **Joining**: if the guest's current draft has unsaved changes, Slate asks before replacing it with the host's (**Join** or **Cancel**), as Forge3D does.
-- **Saving**: the host's file is the master. A guest's Save writes a copy, and Slate says so in the Save dialog. Every computer still keeps its own five-minute versions.
-- **Reconnecting**: a guest who loses the connection keeps writing. Their changes wait and are sent when the link is back, each with its `base` so the host can shift it. After two minutes away, a guest reloads the host's script; changes they made while away are kept as a separate draft they can open, not lost.
-- **Host leaves**: guests are told and keep their copy. The session can be started again with the same room name.
+- **Joining**: the guest's own draft is set aside, unsaved changes included, and comes back when they leave. Nothing asks them to save first.
+- **Saving**: only the host saves; see [Guests cannot save](#guests-cannot-save). The host's five-minute versions include everyone's changes.
+- **Reconnecting**: a guest who loses the connection keeps writing. Their changes wait and are sent when the link is back, each with its `base` so the host can shift it. After two minutes away, the guest reloads the host's script, and changes they made while away are lost; Slate says how many.
+- **Host leaves**: guests are told, the shared script closes, and their own draft comes back. The host can start the session again with the same room name or address.
 
-## Work needed outside Slate
+## Telling Slate and Forge3D apart
 
-These depend on Huddle. The Huddle repository on GitHub is empty, so they need checking against the server itself.
+Slate does this itself, so Huddle needs no change for it:
 
-1. **Keeping Slate and Forge3D rooms apart.** Room names are shared, and the events are called `forge-hello` and `forge-frame`; a guest's error says "Nobody is hosting Forge3D". A Slate writer and a Forge3D artist using the same room name would meet each other.
-   - Without changing Huddle: Slate puts `slate-` in front of every room name it sends (the writer types `lighthouse`; Huddle sees `slate-lighthouse`).
-   - Better: `forge-hello` takes an `app` field (`"slate"` or `"forge3d"`) and Huddle keeps each room's apps apart. The messages would also need to say "hosting Slate".
-2. **Signing in without a browser inside the app.** Forge3D shows Huddle's sign-in page in its own browser window and reads the cookie from it. Slate has no built-in browser. Either:
-   - Slate opens a small WebView2 window (the `wry` crate; WebView2 comes with Windows 10 and 11) and reads Huddle's cookie from it. No Huddle change, but a new dependency.
-   - Or Huddle adds a sign-in that returns a token to the app. Slate opens the normal browser at `/auth/login?next=/api/app-token?redirect=http://127.0.0.1:<port>/signed-in`, and Huddle sends a token back to a short-lived listener in Slate. Slate keeps the token in Windows Credential Manager. This is cleaner, and the browser's saved passwords work.
-3. **The Huddle call page** shows who is connected from Forge3D. It would need to show Slate writers too.
+- Slate puts `slate-` in front of the room name it sends in `forge-hello`. A writer types `lighthouse`; Huddle sees `slate-lighthouse`, which no Forge3D user will type.
+- As a second guard, Slate's `/live/join` answer includes `"app": "slate"` and the Slate version. A guest that gets an answer without it (a Forge3D host, or another program on the address) leaves at once with "That room or address is not hosting Slate". The local network path relies on this check alone.
+- Slate's host refuses a join request that does not say `"app": "slate"`, so a Forge3D guest cannot load a script.
+
+## Signing in to Huddle
+
+The writer signs in to Huddle in their normal web browser, and Huddle hands Slate a token. This is the standard way for desktop apps (OAuth 2.0 authorization code with PKCE and a loopback redirect, RFC 8252):
+
+1. Slate starts listening on `http://127.0.0.1:<free port>/huddle` for a few minutes, makes a random `verifier`, and opens the browser at
+   `https://huddle.playtime.studio/auth/app?app=slate&redirect=http://127.0.0.1:<port>/huddle&challenge=<SHA-256 of verifier>&state=<random>`.
+2. If the browser is already signed in to Huddle, Huddle goes straight on; otherwise it shows its sign-in page first. Huddle then asks "Let Slate on this computer use your Huddle account?" with **Allow** and **Cancel**.
+3. Huddle redirects to `http://127.0.0.1:<port>/huddle?code=<one-time code>&state=…`. Slate checks `state`, shows "Signed in. You can close this tab." in the browser, and closes the listener.
+4. Slate posts `{ code, verifier }` to `https://huddle.playtime.studio/api/app-token` and gets `{ token, name, expires }`.
+5. Slate keeps the token in Windows Credential Manager (never in its settings file) and sends it as `Authorization: Bearer <token>` to `/api/me` and in the Socket.IO auth payload, next to the access code.
+6. When the token expires or Huddle refuses it, Slate shows **Sign in to Huddle** again. **Sign out** in the Live session window deletes the token.
+
+### Needed in Huddle
+
+The Huddle server code is not in the GitHub repository (it is empty), so these are written as a request:
+
+| Endpoint | Does |
+|---|---|
+| `GET /auth/app?app&redirect&challenge&state` | Signs the user in if needed, asks them to allow the app, then redirects to `redirect` with a one-time `code` (valid five minutes) and the same `state`. Accepts only `http://127.0.0.1:<port>/...` and `http://localhost:<port>/...` redirects. |
+| `POST /api/app-token` with `{ code, verifier }` | Checks the code and that SHA-256 of `verifier` matches `challenge`, then returns `{ token, name, expires }`. The token is tied to the user and the app name. |
+| `/api/me` and the Socket.IO connection | Accept `Authorization: Bearer <token>` (Socket.IO: `{ token }` in the auth payload) as well as the existing cookie. |
+| Account page | Lists signed-in apps with a **Sign out** button for each. |
+
+Until Huddle has these, Slate's Huddle path can't sign in; the local network path works without them.
+
+## The local network path
+
+Same live server and messages as through Huddle; only the way in differs.
+
+- The host listens on port 7448 on all network addresses (Forge3D uses 7447, so both can host at once) and shows each address with a copy button.
+- Joining needs the eight-digit code, checked with a limit on wrong tries (five, then a pause that grows), as Forge3D does.
+- Traffic stays inside the office network and is not encrypted, as with Forge3D's local network hosting. Through Huddle, the connection to the server is encrypted (HTTPS), and the Huddle server relays the script between people.
+- No internet sharing (Forge3D's Cloudflare tunnel) is planned; Huddle covers people outside the office.
 
 ## How it would be built in Slate
 
-- A `live` module in `crates/slate-app` with: the host's local server (`tiny_http`), the Huddle link (WebSocket through `tungstenite`, with the same small Socket.IO framing Forge3D writes itself), and the guest's event stream.
+- A `live` module in `crates/slate-app` with: the host's local server (`tiny_http`), the Huddle link (WebSocket through `tungstenite`, with the same small Socket.IO framing Forge3D writes itself), the guest's event stream, and the browser sign-in listener. The token goes in Windows Credential Manager through the `keyring` crate.
 - Changes are applied by a new `Editor::apply(change)`, and the editor produces changes for every local edit. Undo and redo move to change lists.
 - Presence drawing in `view.rs` (colored carets and name tags), and the Live session window and Chat tab in `main.rs`.
 - Tests run two `Editor`s through a host in memory: concurrent edits in one paragraph, adding and removing paragraphs on both sides, undo after a co-writer's change, reconnecting with missed changes, and joining a script with revision marks.
@@ -103,14 +145,16 @@ These depend on Huddle. The Huddle repository on GitHub is empty, so they need c
 Suggested order:
 
 1. Change messages and the host's ordering, tested in memory.
-2. Live session between two Slate windows on one computer, without Huddle.
-3. Through Huddle: sign-in, rooms, relay and reconnecting.
-4. Carets, name tags, Follow and the Navigator dots.
-5. Chat, Guests can only watch, and the Help guide.
+2. The local network path, tested with two Slate windows on one computer, with guests unable to save.
+3. Carets, name tags, Follow and the Navigator dots.
+4. Chat, Guests can only watch, and the Help guide.
+5. Through Huddle: browser sign-in, `slate-` rooms, relay and reconnecting, once Huddle has the sign-in endpoints above.
 
-## Decisions for you
+## Decisions made
 
-1. Rooms: the `slate-` prefix now, or ask for an `app` field in Huddle?
-2. Sign-in: a WebView2 window in Slate, or a token sign-in added to Huddle?
-3. Is local network hosting, without Huddle, ever wanted? Forge3D has it; this design leaves it out, as you chose.
-4. Should guests be able to save into the host's file (for example, a shared folder), or only save copies?
+| Question | Decision |
+|---|---|
+| Keeping Slate and Forge3D sessions apart | Slate does it: `slate-` room names, and host and guest check each other's app. |
+| Signing in | In the web browser, handed to Slate with a token; needs the Huddle endpoints above. |
+| Local network | Yes, as well as Huddle. |
+| Guests saving | No. Guests cannot save, export or print the shared script. |
