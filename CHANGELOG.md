@@ -2,6 +2,13 @@
 
 All notable changes to Slate are recorded here.
 
+## 1.0.1 — 2026-11-25
+
+Slate is now for Windows only.
+
+- Shortcuts use Ctrl alone, and the shortcut list no longer mentions Cmd or Option. Alt+Left and Alt+Right no longer move by word; Ctrl+Left and Ctrl+Right still do.
+- If Windows speech cannot start, read aloud says "Windows speech could not be started."
+
 ## 1.0.0 — 2026-11-24
 
 First release of Slate as a native desktop application, written in Rust, for Windows.
