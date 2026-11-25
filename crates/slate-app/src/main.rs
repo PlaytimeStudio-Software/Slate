@@ -2,16 +2,19 @@
 
 mod editor;
 mod files;
+mod help;
 mod icons;
+mod log;
 mod speech;
 mod spelling;
 mod story;
 mod suggest;
+mod update;
 mod view;
 
 use editor::{Editor, Emphasis, Pos};
 use eframe::egui::{self, Align, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, Key, KeyboardShortcut, Layout, Modifiers, RichText, Stroke, Vec2};
-use files::{Session, Settings};
+use files::{Appearance, Session, Settings};
 use icons::Icon;
 use slate_core::model::*;
 use slate_core::paginate::scene_eighths;
@@ -23,7 +26,8 @@ use view::{PageView, Palette};
 
 const TABS: [&str; 9] = ["Home", "File", "Edit", "Insert", "View", "Format", "Tools", "Production", "Help"];
 const SYMBOLS: [&str; 30] = ["©", "®", "™", "•", "—", "–", "…", "§", "¶", "†", "‡", "°", "±", "×", "÷", "½", "¼", "¾", "€", "£", "¥", "¢", "“", "”", "‘", "’", "«", "»", "♪", "♥"];
-const SHORTCUTS: [(&str, &str); 21] = [
+const SHORTCUTS: [(&str, &str); 22] = [
+    ("F1", "Slate Help"),
     ("Tab", "Move to the element that usually comes next, or accept a suggestion"),
     ("Shift + Tab", "Step back through the elements"),
     ("Enter", "Start the next paragraph; on an empty line, choose an element"),
@@ -82,6 +86,7 @@ enum Action {
     Omit,
     Compare,
     Find,
+    ErrorLog,
     Show(Modal),
 }
 
@@ -97,6 +102,11 @@ enum Modal {
     Welcome,
     Shortcuts,
     About,
+    Help,
+    Updates,
+    Appearance,
+    License,
+    Notices,
     TitlePage,
     Typing,
     Characters,
@@ -128,7 +138,7 @@ struct App {
     modal: Modal,
     filter: String,
     message: Option<(String, f64)>,
-    dark_applied: Option<bool>,
+    dark_applied: Option<(bool, usize)>,
     search: editor::Search,
     finding: bool,
     find_focus: bool,
@@ -151,6 +161,9 @@ struct App {
     differences: Vec<slate_core::production::Difference>,
     compared: String,
     pdf: slate_core::pdf::Options,
+    updater: update::Updater,
+    update_hidden: bool,
+    help_topic: usize,
 }
 
 fn rgb(hex: u32) -> Color32 {
@@ -172,23 +185,36 @@ fn fonts() -> FontDefinitions {
     fonts
 }
 
-fn visuals(dark: bool) -> egui::Visuals {
+pub const ACCENTS: [(&str, u32, u32); 5] = [("Slate Blue", 0x2f6fde, 0x5b9bff), ("Teal", 0x0f8487, 0x3cc4c0), ("Amber", 0xa8650f, 0xf0b44c), ("Rose", 0xc2416b, 0xf07a9c), ("Graphite", 0x4b5563, 0xa3acb7)];
+
+fn accent(index: usize, dark: bool) -> Color32 {
+    let (_, light, night) = ACCENTS[index.min(ACCENTS.len() - 1)];
+    rgb(if dark { night } else { light })
+}
+
+fn visuals(dark: bool, accent: Color32) -> egui::Visuals {
     let mut visuals = if dark { egui::Visuals::dark() } else { egui::Visuals::light() };
     let (chrome, soft, line, ink, hover, active) = if dark {
-        (rgb(0x232629), rgb(0x2a2c30), rgb(0x393d42), rgb(0xe5e6e8), rgb(0x383c41), rgb(0x4a4f56))
+        (rgb(0x232629), rgb(0x2c2f33), rgb(0x3a3e44), rgb(0xe5e6e8), rgb(0x373b40), rgb(0x43484e))
     } else {
-        (rgb(0xfbfbfc), rgb(0xf2f2f3), rgb(0xdee0e2), rgb(0x292c30), rgb(0xe8e9eb), rgb(0xd6d8db))
+        (rgb(0xfbfbfc), rgb(0xf1f2f4), rgb(0xe1e3e6), rgb(0x292c30), rgb(0xe8e9ec), rgb(0xdcdee2))
     };
     visuals.panel_fill = chrome;
-    visuals.window_fill = chrome;
+    visuals.window_fill = if dark { rgb(0x2a2d31) } else { Color32::WHITE };
     visuals.extreme_bg_color = if dark { rgb(0x1f2124) } else { Color32::WHITE };
     visuals.faint_bg_color = soft;
     visuals.window_stroke = Stroke::new(1.0, line);
     visuals.window_corner_radius = CornerRadius::same(10);
+    visuals.menu_corner_radius = CornerRadius::same(8);
+    visuals.window_shadow = egui::Shadow { offset: [0, 10], blur: 32, spread: 0, color: Color32::from_black_alpha(if dark { 110 } else { 40 }) };
+    visuals.popup_shadow = egui::Shadow { offset: [0, 4], blur: 14, spread: 0, color: Color32::from_black_alpha(if dark { 90 } else { 30 }) };
     visuals.override_text_color = Some(ink);
-    visuals.selection.bg_fill = if dark { rgb(0x4a4f56) } else { rgb(0xc9cbce) };
+    visuals.hyperlink_color = accent;
+    visuals.selection.bg_fill = accent.gamma_multiply(if dark { 0.45 } else { 0.28 });
     visuals.selection.stroke = Stroke::new(1.0, ink);
+    visuals.text_cursor.stroke = Stroke::new(2.0, accent);
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, line);
+    visuals.widgets.noninteractive.corner_radius = CornerRadius::same(6);
     for (widget, fill) in [(&mut visuals.widgets.inactive, soft), (&mut visuals.widgets.hovered, hover), (&mut visuals.widgets.active, active), (&mut visuals.widgets.open, hover)] {
         widget.bg_fill = fill;
         widget.weak_bg_fill = fill;
@@ -196,7 +222,43 @@ fn visuals(dark: bool) -> egui::Visuals {
         widget.corner_radius = CornerRadius::same(6);
         widget.expansion = 0.0;
     }
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, line);
     visuals
+}
+
+fn primary(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    let fill = ui.visuals().hyperlink_color;
+    let ink = if ui.visuals().dark_mode { rgb(0x15171a) } else { Color32::WHITE };
+    ui.add(egui::Button::new(RichText::new(text).color(ink).strong()).fill(fill))
+}
+
+fn dialog<R>(context: &egui::Context, window: egui::Window<'_>, title: &str, contents: impl FnOnce(&mut egui::Ui) -> R) -> bool {
+    let mut closed = false;
+    let frame = egui::Frame::window(&context.global_style()).inner_margin(egui::Margin::same(18));
+    window.title_bar(false).collapsible(false).resizable(false).frame(frame).show(context, |ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(title).size(15.5).strong());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let (rect, response) = ui.allocate_exact_size(Vec2::splat(24.0), egui::Sense::click());
+                if response.hovered() {
+                    ui.painter().rect_filled(rect, 6.0, ui.visuals().widgets.hovered.bg_fill);
+                }
+                let stroke = Stroke::new(1.5, ui.visuals().text_color());
+                let cross = egui::Rect::from_center_size(rect.center(), Vec2::splat(9.0));
+                ui.painter().line_segment([cross.left_top(), cross.right_bottom()], stroke);
+                ui.painter().line_segment([cross.right_top(), cross.left_bottom()], stroke);
+                closed = response.on_hover_text("Close").clicked();
+            });
+        });
+        ui.add_space(4.0);
+        contents(ui);
+    });
+    closed
+}
+
+fn modal_window(title: &str) -> egui::Window<'static> {
+    egui::Window::new(title.to_string()).anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
 }
 
 fn palette(dark: bool) -> Palette {
@@ -309,6 +371,9 @@ impl App {
             differences: Vec::new(),
             compared: String::new(),
             pdf: slate_core::pdf::Options { title_page: true, ..Default::default() },
+            updater: update::Updater::default(),
+            update_hidden: false,
+            help_topic: 0,
         };
         spelling::load_in_background();
         if let Some(path) = argument {
@@ -319,6 +384,14 @@ impl App {
             app.saved = if session.dirty { u64::MAX } else { 0 };
         }
         app
+    }
+
+    fn dark(&self, context: &egui::Context) -> bool {
+        match self.settings.appearance {
+            Appearance::Light => false,
+            Appearance::Dark => true,
+            Appearance::System => context.system_theme() == Some(egui::Theme::Dark),
+        }
     }
 
     fn dirty(&self) -> bool {
@@ -394,6 +467,9 @@ impl App {
     fn shortcuts(&mut self, ui: &egui::Ui) {
         let pressed = |modifiers: Modifiers, key: Key| ui.input_mut(|input| input.consume_shortcut(&KeyboardShortcut::new(modifiers, key)));
         let ctrl = Modifiers::CTRL;
+        if pressed(Modifiers::NONE, Key::F1) {
+            self.modal = Modal::Help;
+        }
         let shifted = Modifiers::CTRL | Modifiers::SHIFT;
         if pressed(shifted, Key::S) {
             self.save(ui, true);
@@ -451,8 +527,9 @@ impl App {
                 self.editor.redo();
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if icons::small(ui, Icon::Dark, "Dark mode", self.settings.dark, true).clicked() {
-                    self.settings.dark = !self.settings.dark;
+                let dark = self.dark(ui.ctx());
+                if icons::small(ui, Icon::Dark, "Dark mode", dark, true).clicked() {
+                    self.settings.appearance = if dark { Appearance::Light } else { Appearance::Dark };
                 }
                 let state = if self.dirty() { "Unsaved changes" } else if self.path.is_some() { "Saved" } else { "Not saved to a file" };
                 ui.label(RichText::new(state).weak().size(12.0));
@@ -483,7 +560,7 @@ impl App {
     }
 
     fn act(&mut self, ui: &egui::Ui, action: Action) {
-        self.pages.focus = !matches!(action, Action::Show(_) | Action::TitlePage | Action::Navigator | Action::Notes | Action::Dark | Action::Find | Action::Mode(_) | Action::Split | Action::Compare | Action::Print | Action::Export("PDF", _));
+        self.pages.focus = !matches!(action, Action::Show(_) | Action::TitlePage | Action::Navigator | Action::Notes | Action::Dark | Action::Find | Action::ErrorLog | Action::Mode(_) | Action::Split | Action::Compare | Action::Print | Action::Export("PDF", _));
         match action {
             Action::New => self.modal = Modal::Templates,
             Action::Print => self.modal = Modal::PdfOptions(true),
@@ -515,7 +592,7 @@ impl App {
             }
             Action::Navigator => self.settings.navigator = !self.settings.navigator,
             Action::Notes => self.settings.notes = !self.settings.notes,
-            Action::Dark => self.settings.dark = !self.settings.dark,
+            Action::Dark => self.settings.appearance = if self.dark(ui.ctx()) { Appearance::Light } else { Appearance::Dark },
             Action::Spelling => self.settings.spelling = !self.settings.spelling,
             Action::Focus => self.focus = !self.focus,
             Action::Mode(mode) => self.mode = mode,
@@ -573,6 +650,11 @@ impl App {
                 self.finding = true;
                 self.find_focus = true;
             }
+            Action::ErrorLog => match log::folder().map(open::that_detached) {
+                Some(Ok(())) => {}
+                Some(Err(error)) => self.say(ui, format!("Could not open the error log folder: {error}")),
+                None => self.say(ui, "Slate has no folder for its error log on this computer"),
+            },
             Action::Show(modal) => self.modal = modal,
         }
     }
@@ -683,7 +765,8 @@ impl App {
                     (Icon::Characters, "Statistics", Action::Show(Modal::Statistics), false, true),
                 ]));
                 group(ui, "Window", |ui| pick(ui, &mut chosen, &[
-                    (Icon::Dark, "Dark mode", Action::Dark, self.settings.dark, true),
+                    (Icon::Dark, "Dark mode", Action::Dark, self.dark(ui.ctx()), true),
+                    (Icon::Appearance, "Appearance", Action::Show(Modal::Appearance), false, true),
                     (Icon::Welcome, "Welcome", Action::Show(Modal::Welcome), false, true),
                 ]));
             }
@@ -731,10 +814,15 @@ impl App {
                 ]));
             }
             _ => {
-                group(ui, "Slate", |ui| pick(ui, &mut chosen, &[
-                    (Icon::Welcome, "Welcome", Action::Show(Modal::Welcome), false, true),
+                group(ui, "Help", |ui| pick(ui, &mut chosen, &[
+                    (Icon::Help, "Slate Help", Action::Show(Modal::Help), false, true),
                     (Icon::Shortcuts, "Shortcuts", Action::Show(Modal::Shortcuts), false, true),
-                    (Icon::About, "About", Action::Show(Modal::About), false, true),
+                    (Icon::Welcome, "Welcome", Action::Show(Modal::Welcome), false, true),
+                ]));
+                group(ui, "Support", |ui| pick(ui, &mut chosen, &[
+                    (Icon::Update, "Check for updates", Action::Show(Modal::Updates), false, true),
+                    (Icon::Folder, "Error log folder", Action::ErrorLog, false, true),
+                    (Icon::About, "About Slate", Action::Show(Modal::About), false, true),
                 ]));
             }
         }
@@ -878,12 +966,11 @@ impl App {
 
     fn modals(&mut self, ui: &mut egui::Ui) {
         let mut next = None;
-        let window = |title: &str| egui::Window::new(title.to_string()).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO);
         match &self.modal {
             Modal::None => {}
             Modal::Welcome => {
                 let logo = self.logo.id();
-                window("Welcome to Slate").show(ui.ctx(), |ui| {
+                if dialog(ui.ctx(), modal_window("Welcome to Slate"), "Welcome to Slate", |ui| {
                     ui.set_width(460.0);
                     ui.horizontal(|ui| {
                         ui.add(egui::Image::new((logo, Vec2::splat(64.0))));
@@ -923,15 +1010,17 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.checkbox(&mut self.settings.welcome, "Show this window when Slate starts");
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui.button("Continue writing").clicked() {
+                            if primary(ui, "Continue writing").clicked() {
                                 next = Some((Modal::None, None));
                             }
                         });
                     });
-                });
+                }) {
+                    next = Some((Modal::None, None));
+                }
             }
             Modal::Shortcuts => {
-                window("Keyboard shortcuts").show(ui.ctx(), |ui| {
+                if dialog(ui.ctx(), modal_window("Keyboard shortcuts"), "Keyboard shortcuts", |ui| {
                     egui::Grid::new("shortcuts").num_columns(2).spacing([18.0, 8.0]).show(ui, |ui| {
                         for (keys, action) in SHORTCUTS {
                             ui.monospace(keys);
@@ -939,25 +1028,205 @@ impl App {
                             ui.end_row();
                         }
                     });
-                    if ui.button("Close").clicked() {
-                        next = Some((Modal::None, None));
-                    }
-                });
+                }) {
+                    next = Some((Modal::None, None));
+                }
             }
             Modal::About => {
-                window("About Slate").show(ui.ctx(), |ui| {
-                    ui.set_width(420.0);
-                    ui.label(format!("Slate {}", env!("CARGO_PKG_VERSION")));
-                    ui.label("Slate is Playtime Studio's screenwriting application for writing, planning, revising and preparing scripts for production.");
-                    ui.label("Copyright (c) 2026 Playtime Studio. All rights reserved. Proprietary and confidential.");
-                    if ui.button("Close").clicked() {
-                        next = Some((Modal::None, None));
+                let logo = self.logo.id();
+                if dialog(ui.ctx(), modal_window("About Slate"), "About Slate", |ui| {
+                    ui.set_width(520.0);
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Image::new((logo, Vec2::splat(64.0))));
+                        ui.add_space(6.0);
+                        ui.vertical(|ui| {
+                            ui.add_space(6.0);
+                            ui.label(RichText::new(format!("Slate {}", env!("CARGO_PKG_VERSION"))).size(20.0).strong());
+                            ui.label("A screenwriting application for writing, planning and revising scripts.");
+                        });
+                    });
+                    ui.add_space(4.0);
+                    ui.weak("Industry-standard pages, Final Draft and Fountain files, beat board and scene cards, revisions, breakdown and reports.");
+                    ui.add_space(2.0);
+                    ui.label(RichText::new("Copyright © 2026 Playtime Studio. All rights reserved. Proprietary and confidential. For use by Playtime Studio and people it has authorized only. Do not copy or share.").size(12.5));
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("License Agreement").clicked() {
+                            next = Some((Modal::License, None));
+                        }
+                        if ui.button("Third-Party Notices").clicked() {
+                            next = Some((Modal::Notices, None));
+                        }
+                    });
+                }) {
+                    next = Some((Modal::None, None));
+                }
+            }
+            Modal::License | Modal::Notices => {
+                let license = self.modal == Modal::License;
+                let title = if license { "License Agreement" } else { "Third-Party Notices" };
+                let text = if license { include_str!("../../../build/license.txt") } else { include_str!("../../../THIRD-PARTY-NOTICES.txt") };
+                if dialog(ui.ctx(), modal_window(title), title, |ui| {
+                    ui.set_width(680.0);
+                    let lines: Vec<&str> = text.lines().collect();
+                    let height = ui.text_style_height(&egui::TextStyle::Monospace);
+                    egui::Frame::new().fill(ui.visuals().extreme_bg_color).corner_radius(8.0).inner_margin(12.0).show(ui, |ui| {
+                        egui::ScrollArea::vertical().max_height(440.0).auto_shrink(false).show_rows(ui, height, lines.len(), |ui, rows| {
+                            for line in &lines[rows] {
+                                ui.add(egui::Label::new(RichText::new(*line).monospace().size(12.0)).extend());
+                            }
+                        });
+                    });
+                    ui.horizontal(|ui| {
+                        if ui.button("Back").clicked() {
+                            next = Some((Modal::About, None));
+                        }
+                    });
+                }) {
+                    next = Some((Modal::None, None));
+                }
+            }
+            Modal::Help => {
+                let mut topic = self.help_topic;
+                if dialog(ui.ctx(), modal_window("Slate Help"), "Slate Help", |ui| {
+                    let room = ui.ctx().content_rect().size() - Vec2::new(80.0, 220.0);
+                    ui.set_width(820.0_f32.min(room.x));
+                    ui.horizontal_top(|ui| {
+                        ui.vertical(|ui| {
+                            ui.set_width(190.0);
+                            for (index, guide) in help::GUIDES.iter().enumerate() {
+                                let button = egui::Button::selectable(topic == index, help::title(guide)).min_size(Vec2::new(190.0, 30.0));
+                                if ui.add(button).clicked() {
+                                    topic = index;
+                                }
+                            }
+                        });
+                        ui.separator();
+                        ui.vertical(|ui| {
+                            egui::ScrollArea::vertical().id_salt(("help", topic)).max_height(480.0_f32.min(room.y)).min_scrolled_height(480.0_f32.min(room.y)).auto_shrink([false, false]).show(ui, |ui| {
+                                ui.spacing_mut().item_spacing.y = 7.0;
+                                ui.label(RichText::new(help::title(help::GUIDES[topic])).size(21.0).strong());
+                                ui.add_space(2.0);
+                                help::show(ui, help::GUIDES[topic]);
+                            });
+                        });
+                    });
+                }) {
+                    next = Some((Modal::None, None));
+                }
+                self.help_topic = topic;
+            }
+            Modal::Appearance => {
+                let mut settings = self.settings.clone();
+                let dark = self.dark(ui.ctx());
+                if dialog(ui.ctx(), modal_window("Appearance"), "Appearance", |ui| {
+                    ui.set_width(380.0);
+                    ui.weak("MODE");
+                    ui.horizontal(|ui| {
+                        for (value, label) in [(Appearance::Light, "Light"), (Appearance::Dark, "Dark"), (Appearance::System, "Match Windows")] {
+                            ui.selectable_value(&mut settings.appearance, value, label);
+                        }
+                    });
+                    ui.add_space(6.0);
+                    ui.weak("ACCENT COLOR");
+                    for (index, (name, _, _)) in ACCENTS.iter().enumerate() {
+                        let response = ui.horizontal(|ui| {
+                            let (swatch, _) = ui.allocate_exact_size(Vec2::splat(20.0), egui::Sense::hover());
+                            ui.painter().circle_filled(swatch.center(), 9.0, accent(index, dark));
+                            if settings.accent == index {
+                                ui.painter().circle_stroke(swatch.center(), 9.0 + 3.0, Stroke::new(2.0, accent(index, dark)));
+                            }
+                            ui.selectable_label(settings.accent == index, *name)
+                        });
+                        if response.inner.clicked() {
+                            settings.accent = index;
+                        }
                     }
-                });
+                }) {
+                    next = Some((Modal::None, None));
+                }
+                self.settings = settings;
+            }
+            Modal::Updates => {
+                let state = self.updater.state();
+                let mut check = false;
+                let mut download = false;
+                let mut install = false;
+                let mut settings = self.settings.clone();
+                if dialog(ui.ctx(), modal_window("Check for Updates"), "Check for Updates", |ui| {
+                    ui.set_width(520.0);
+                    ui.label(RichText::new(format!("You have Slate {}.", env!("CARGO_PKG_VERSION"))));
+                    match &state {
+                        update::State::Idle => {}
+                        update::State::Checking => {
+                            ui.horizontal(|ui| {
+                                ui.spinner();
+                                ui.label("Checking for a newer version...");
+                            });
+                        }
+                        update::State::Latest(newest) => {
+                            ui.label(format!("You have the latest version (the newest release is {newest})."));
+                        }
+                        update::State::Available(release) => {
+                            ui.label(RichText::new(format!("Slate {} is out.", release.version)).strong());
+                            if !release.notes.trim().is_empty() {
+                                egui::ScrollArea::vertical().max_height(140.0).show(ui, |ui| ui.label(release.notes.trim()));
+                            }
+                        }
+                        update::State::Downloading(release, fraction) => {
+                            ui.label(format!("Downloading Slate {}...", release.version));
+                            ui.add(egui::ProgressBar::new(*fraction).show_percentage());
+                        }
+                        update::State::Ready(release, _) => {
+                            ui.label(format!("Slate {} is downloaded and checked. Install and Restart closes Slate and runs the setup; your draft is kept.", release.version));
+                        }
+                        update::State::Failed(error) => {
+                            ui.colored_label(ui.visuals().error_fg_color, error);
+                        }
+                    }
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        if ui.add_enabled(!self.updater.busy() && !matches!(state, update::State::Ready(..)), egui::Button::new("Check Now")).clicked() {
+                            check = true;
+                        }
+                        if matches!(state, update::State::Available(_)) && primary(ui, "Download").clicked() {
+                            download = true;
+                        }
+                        if matches!(state, update::State::Ready(..)) && primary(ui, "Install and Restart").clicked() {
+                            install = true;
+                        }
+                    });
+                    ui.add_space(6.0);
+                    ui.separator();
+                    egui::Grid::new("update-source").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
+                        ui.label("Update source");
+                        ui.add(egui::TextEdit::singleline(&mut settings.update_source).desired_width(380.0));
+                        ui.end_row();
+                    });
+                    ui.checkbox(&mut settings.update_auto, "Check when Slate starts and every few hours, and show a message when a new version is out");
+                }) {
+                    next = Some((Modal::None, None));
+                }
+                if settings.update_source.trim().is_empty() {
+                    settings.update_source = update::DEFAULT_SOURCE.to_string();
+                }
+                self.settings = settings;
+                if check {
+                    self.updater.check(ui.ctx(), &self.settings.update_source, false);
+                }
+                if download {
+                    self.updater.download(ui.ctx());
+                }
+                if install && self.updater.install() {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                if matches!(next, Some((Modal::None, _))) && matches!(self.updater.state(), update::State::Failed(_) | update::State::Latest(_)) {
+                    self.updater.dismiss();
+                }
             }
             Modal::Typing => {
                 let mut contd = self.editor.script.options.auto_contd;
-                window("Typing options").show(ui.ctx(), |ui| {
+                if dialog(ui.ctx(), modal_window("Typing options"), "Typing options", |ui| {
                     ui.set_width(420.0);
                     ui.checkbox(&mut contd, "Add (CONT'D) when a character speaks again in the same scene");
                     ui.weak("Saved with this script.");
@@ -966,17 +1235,16 @@ impl App {
                     ui.checkbox(&mut self.settings.smart_quotes, "Turn straight quotes into curly quotes");
                     ui.checkbox(&mut self.settings.smart_dashes, "Turn two hyphens into a dash");
                     ui.add_space(6.0);
-                    if ui.button("Close").clicked() {
-                        next = Some((Modal::None, None));
-                    }
-                });
+                }) {
+                    next = Some((Modal::None, None));
+                }
                 if contd != self.editor.script.options.auto_contd {
                     self.editor.edit_script(|script| script.options.auto_contd = contd);
                 }
             }
             Modal::Statistics => {
                 let statistics = slate_core::stats::compute(&self.editor.script);
-                window("Statistics").show(ui.ctx(), |ui| {
+                if dialog(ui.ctx(), modal_window("Statistics"), "Statistics", |ui| {
                     ui.set_width(560.0);
                     ui.horizontal(|ui| {
                         for (value, label) in [(statistics.pages, "pages"), (statistics.scenes.len(), "scenes"), (statistics.words, "words"), (statistics.speakers.len(), "speaking parts")] {
@@ -1022,15 +1290,14 @@ impl App {
                             bar(ui, &format!("{number}. {title}"), *length, longest);
                         }
                     });
-                    if ui.button("Close").clicked() {
-                        next = Some((Modal::None, None));
-                    }
-                });
+                }) {
+                    next = Some((Modal::None, None));
+                }
             }
             Modal::ReadAloud => {
                 let mut request = None;
                 let speaking = self.reader.speaking();
-                window("Read aloud").show(ui.ctx(), |ui| {
+                if dialog(ui.ctx(), modal_window("Read aloud"), "Read aloud", |ui| {
                     ui.set_width(360.0);
                     ui.weak("Reads with the computer's built-in voice.");
                     ui.horizontal(|ui| {
@@ -1053,10 +1320,9 @@ impl App {
                             ui.ctx().request_repaint_after_secs(0.5);
                         }
                     });
-                    if ui.button("Close").clicked() {
-                        next = Some((Modal::None, None));
-                    }
-                });
+                }) {
+                    next = Some((Modal::None, None));
+                }
                 if let Some(scope) = request {
                     let script = &self.editor.script;
                     let caret = self.editor.caret.block;
@@ -1076,7 +1342,7 @@ impl App {
             }
             Modal::Sprint => {
                 let now = ui.input(|input| input.time);
-                window("Sprint timer").show(ui.ctx(), |ui| {
+                if dialog(ui.ctx(), modal_window("Sprint timer"), "Sprint timer", |ui| {
                     ui.set_width(320.0);
                     match self.sprint {
                         Some((end, start, _)) => {
@@ -1087,21 +1353,20 @@ impl App {
                         }
                         None => {
                             ui.add(egui::Slider::new(&mut self.sprint_minutes, 5..=90).text("minutes"));
-                            if ui.button("Start").clicked() {
+                            if primary(ui, "Start").clicked() {
                                 self.sprint = Some((now + f64::from(self.sprint_minutes) * 60.0, self.editor.script.word_count(), self.sprint_minutes));
                                 next = Some((Modal::None, None));
                             }
                         }
                     }
-                    if ui.button("Close").clicked() {
-                        next = Some((Modal::None, None));
-                    }
-                });
+                }) {
+                    next = Some((Modal::None, None));
+                }
             }
             Modal::Revisions => {
                 let mut sets = self.editor.script.revisions.clone();
                 let mut marking = self.editor.script.options.marking;
-                window("Revision sets").show(ui.ctx(), |ui| {
+                if dialog(ui.ctx(), modal_window("Revision sets"), "Revision sets", |ui| {
                     ui.set_width(520.0);
                     ui.weak("While \"Mark changes\" is on, edited paragraphs get a mark in the right margin in the color of the active set.");
                     ui.add_space(6.0);
@@ -1144,10 +1409,9 @@ impl App {
                             self.revision_draft = slate_core::model::RevisionSet { name: format!("{} Revision", REVISION_COLORS[following].0), color: following, date: String::new() };
                         }
                     });
-                    if ui.button("Close").clicked() {
-                        next = Some((Modal::None, None));
-                    }
-                });
+                }) {
+                    next = Some((Modal::None, None));
+                }
                 if sets != self.editor.script.revisions || marking != self.editor.script.options.marking {
                     self.editor.edit_script(|script| {
                         script.revisions = sets;
@@ -1158,7 +1422,7 @@ impl App {
             Modal::Tag => {
                 let selected = self.editor.selected_text().trim().to_uppercase();
                 let block = self.editor.selection().map(|(from, _)| self.editor.script.blocks[from.block].id);
-                window("Tag").show(ui.ctx(), |ui| {
+                if dialog(ui.ctx(), modal_window("Tag"), "Tag", |ui| {
                     ui.set_width(360.0);
                     ui.label(format!("Tag \"{selected}\" as"));
                     egui::ComboBox::from_id_salt("tag-category").selected_text(CATEGORIES[self.tag_category]).show_ui(ui, |ui| {
@@ -1176,7 +1440,9 @@ impl App {
                             next = Some((Modal::None, None));
                         }
                     });
-                });
+                }) {
+                    next = Some((Modal::None, None));
+                }
             }
             Modal::Reports => {
                 let script = &self.editor.script;
@@ -1189,7 +1455,7 @@ impl App {
                 ];
                 let mut export = None;
                 let mut remove_tag = None;
-                window("Reports").show(ui.ctx(), |ui| {
+                if dialog(ui.ctx(), modal_window("Reports"), "Reports", |ui| {
                     ui.set_width(820.0);
                     ui.horizontal(|ui| {
                         for (index, (name, _)) in tables.iter().enumerate() {
@@ -1230,11 +1496,10 @@ impl App {
                         if ui.button("Export CSV").clicked() {
                             export = Some((tables[self.report].0, production::csv(table)));
                         }
-                        if ui.button("Close").clicked() {
-                            next = Some((Modal::None, None));
-                        }
                     });
-                });
+                }) {
+                    next = Some((Modal::None, None));
+                }
                 if let Some(index) = remove_tag {
                     self.editor.edit_script(|script| {
                         script.tags.remove(index);
@@ -1251,7 +1516,7 @@ impl App {
             }
             Modal::Compare => {
                 let mut jump = None;
-                window("Compare").show(ui.ctx(), |ui| {
+                if dialog(ui.ctx(), modal_window("Compare"), "Compare", |ui| {
                     ui.set_width(620.0);
                     ui.label(format!("Changes from {} to this script: {}", self.compared, counted(self.differences.len(), "difference")));
                     egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
@@ -1270,10 +1535,9 @@ impl App {
                             });
                         }
                     });
-                    if ui.button("Close").clicked() {
-                        next = Some((Modal::None, None));
-                    }
-                });
+                }) {
+                    next = Some((Modal::None, None));
+                }
                 if let Some(index) = jump {
                     let last = self.editor.script.blocks.len() - 1;
                     self.editor.set_caret(Pos { block: index.min(last), offset: 0 }, false);
@@ -1283,7 +1547,7 @@ impl App {
             Modal::PdfOptions(printing) => {
                 let printing = *printing;
                 let mut go = false;
-                window(if printing { "Print" } else { "Export PDF" }).show(ui.ctx(), |ui| {
+                if dialog(ui.ctx(), modal_window(if printing { "Print" } else { "Export PDF" }), if printing { "Print" } else { "Export PDF" }, |ui| {
                     ui.set_width(400.0);
                     egui::Grid::new("pdf").num_columns(2).spacing([10.0, 8.0]).show(ui, |ui| {
                         ui.label("Pages");
@@ -1306,14 +1570,16 @@ impl App {
                     ui.checkbox(&mut self.pdf.title_page, "Include the title page");
                     ui.checkbox(&mut self.pdf.revision_colors, "Print revised pages in the revision color");
                     ui.horizontal(|ui| {
-                        if ui.button(if printing { "Print" } else { "Export" }).clicked() {
+                        if primary(ui, if printing { "Print" } else { "Export" }).clicked() {
                             go = true;
                         }
                         if ui.button("Cancel").clicked() {
                             next = Some((Modal::None, None));
                         }
                     });
-                });
+                }) {
+                    next = Some((Modal::None, None));
+                }
                 if go {
                     next = Some((Modal::None, None));
                     if printing {
@@ -1329,7 +1595,7 @@ impl App {
                 }
             }
             Modal::Templates => {
-                window("New screenplay").show(ui.ctx(), |ui| {
+                if dialog(ui.ctx(), modal_window("New screenplay"), "New screenplay", |ui| {
                     ui.set_width(420.0);
                     ui.with_layout(Layout::top_down_justified(Align::Min), |ui| {
                         for template in &slate_core::templates::TEMPLATES {
@@ -1342,11 +1608,13 @@ impl App {
                     if ui.button("Cancel").clicked() {
                         next = Some((Modal::None, None));
                     }
-                });
+                }) {
+                    next = Some((Modal::None, None));
+                }
             }
             Modal::PageSetup => {
                 let mut options = self.editor.script.options.clone();
-                window("Page setup").show(ui.ctx(), |ui| {
+                if dialog(ui.ctx(), modal_window("Page setup"), "Page setup", |ui| {
                     ui.set_width(360.0);
                     ui.strong("Paper");
                     ui.radio_value(&mut options.page, PageSize::Letter, "US Letter (8.5 x 11 in)");
@@ -1357,10 +1625,9 @@ impl App {
                     ui.radio_value(&mut options.format, Format::Multicam, "Multicam (action in capitals)");
                     ui.radio_value(&mut options.format, Format::StagePlay, "Stage play");
                     ui.add_space(6.0);
-                    if ui.button("Close").clicked() {
-                        next = Some((Modal::None, None));
-                    }
-                });
+                }) {
+                    next = Some((Modal::None, None));
+                }
                 if options != self.editor.script.options {
                     self.editor.edit_script(|script| script.options = options);
                 }
@@ -1368,7 +1635,7 @@ impl App {
             Modal::Versions => {
                 let versions = files::versions(&self.version_key());
                 let mut restore = None;
-                window("Versions").show(ui.ctx(), |ui| {
+                if dialog(ui.ctx(), modal_window("Versions"), "Versions", |ui| {
                     ui.set_width(440.0);
                     ui.weak("Slate keeps a copy of this script every five minutes while you write. Restoring a version can be undone.");
                     ui.add_space(6.0);
@@ -1390,10 +1657,9 @@ impl App {
                             });
                         }
                     });
-                    if ui.button("Close").clicked() {
-                        next = Some((Modal::None, None));
-                    }
-                });
+                }) {
+                    next = Some((Modal::None, None));
+                }
                 if let Some(script) = restore {
                     self.editor.edit_script(|current| *current = script);
                     self.editor.set_caret(Pos::default(), false);
@@ -1402,7 +1668,7 @@ impl App {
                 }
             }
             Modal::Symbols => {
-                window("Insert symbol").show(ui.ctx(), |ui| {
+                if dialog(ui.ctx(), modal_window("Insert symbol"), "Insert symbol", |ui| {
                     egui::Grid::new("symbols").spacing([4.0, 4.0]).show(ui, |ui| {
                         for (index, symbol) in SYMBOLS.iter().enumerate() {
                             if ui.add_sized([34.0, 34.0], egui::Button::new(RichText::new(*symbol).size(17.0))).clicked() {
@@ -1414,10 +1680,9 @@ impl App {
                             }
                         }
                     });
-                    if ui.button("Close").clicked() {
-                        next = Some((Modal::None, None));
-                    }
-                });
+                }) {
+                    next = Some((Modal::None, None));
+                }
             }
             Modal::Characters => {
                 let mut cast: Vec<(String, usize, usize)> = Vec::new();
@@ -1434,7 +1699,7 @@ impl App {
                 cast.sort();
                 let mut rename = None;
                 let mut colors = self.editor.script.character_colors.clone();
-                window("Characters").show(ui.ctx(), |ui| {
+                if dialog(ui.ctx(), modal_window("Characters"), "Characters", |ui| {
                     ui.set_width(560.0);
                     if cast.is_empty() {
                         ui.label("Add a Character element to the script to build the cast list.");
@@ -1471,10 +1736,9 @@ impl App {
                         });
                     });
                     ui.add_space(6.0);
-                    if ui.button("Close").clicked() {
-                        next = Some((Modal::None, None));
-                    }
-                });
+                }) {
+                    next = Some((Modal::None, None));
+                }
                 if colors != self.editor.script.character_colors {
                     self.editor.edit_script(|script| script.character_colors = colors);
                 }
@@ -1486,7 +1750,7 @@ impl App {
             }
             Modal::CustomElements => {
                 let mut elements = self.editor.script.custom_elements.clone();
-                window("Custom elements").show(ui.ctx(), |ui| {
+                if dialog(ui.ctx(), modal_window("Custom elements"), "Custom elements", |ui| {
                     ui.set_width(620.0);
                     ui.weak("Indent and width are in characters; a page line holds 60.");
                     let mut remove = None;
@@ -1518,11 +1782,10 @@ impl App {
                         if ui.button("Add element").clicked() {
                             elements.push(slate_core::model::CustomElement { name: format!("Element {}", elements.len() + 1), ..Default::default() });
                         }
-                        if ui.button("Close").clicked() {
-                            next = Some((Modal::None, None));
-                        }
                     });
-                });
+                }) {
+                    next = Some((Modal::None, None));
+                }
                 if elements != self.editor.script.custom_elements {
                     self.editor.edit_script(|script| script.custom_elements = elements);
                 }
@@ -1531,7 +1794,7 @@ impl App {
                 let index = self.editor.caret.block;
                 let block = self.editor.script.blocks[index].clone();
                 let mut change: Option<Box<dyn FnOnce(&mut Script)>> = None;
-                window("Alternate dialogue").show(ui.ctx(), |ui| {
+                if dialog(ui.ctx(), modal_window("Alternate dialogue"), "Alternate dialogue", |ui| {
                     ui.set_width(480.0);
                     if block.kind != DIALOGUE {
                         ui.label("Put the caret in a line of dialogue to keep alternates for it.");
@@ -1571,10 +1834,9 @@ impl App {
                             }
                         });
                     }
-                    if ui.button("Close").clicked() {
-                        next = Some((Modal::None, None));
-                    }
-                });
+                }) {
+                    next = Some((Modal::None, None));
+                }
                 if let Some(change) = change {
                     self.editor.edit_script(change);
                 }
@@ -1582,7 +1844,7 @@ impl App {
             Modal::TitlePage => {
                 let mut page = self.editor.script.title_page.clone().unwrap_or_default();
                 let before = page.clone();
-                window("Title page").show(ui.ctx(), |ui| {
+                if dialog(ui.ctx(), modal_window("Title page"), "Title page", |ui| {
                     ui.set_width(420.0);
                     egui::Grid::new("title-page").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
                         let fields: [(&str, &mut String); 5] = [("Credit", &mut page.credit), ("Author", &mut page.author), ("Source", &mut page.source), ("Draft date", &mut page.draft_date), ("Contact", &mut page.contact)];
@@ -1596,10 +1858,9 @@ impl App {
                             ui.end_row();
                         }
                     });
-                    if ui.button("Close").clicked() {
-                        next = Some((Modal::None, None));
-                    }
-                });
+                }) {
+                    next = Some((Modal::None, None));
+                }
                 if page != before {
                     let value = (page != TitlePage::default()).then_some(page);
                     self.editor.edit_script(|script| script.title_page = value);
@@ -1607,7 +1868,7 @@ impl App {
             }
             Modal::Discard(pending) => {
                 let pending = pending.clone();
-                window("Unsaved changes").show(ui.ctx(), |ui| {
+                if dialog(ui.ctx(), modal_window("Unsaved changes"), "Unsaved changes", |ui| {
                     ui.label(format!("\"{}\" has changes that are not saved to a file.", self.editor.script.title));
                     ui.horizontal(|ui| {
                         if ui.button("Discard changes").clicked() {
@@ -1617,7 +1878,9 @@ impl App {
                             next = Some((Modal::None, None));
                         }
                     });
-                });
+                }) {
+                    next = Some((Modal::None, None));
+                }
             }
         }
         if let Some((modal, pending)) = next {
@@ -1680,13 +1943,88 @@ impl App {
         }
     }
 
+    fn updates(&mut self, ui: &mut egui::Ui) {
+        let context = ui.ctx().clone();
+        let now = ui.input(|input| input.time);
+        if self.settings.update_auto && self.updater.last_check.is_none_or(|last| now - last >= update::EVERY) {
+            self.updater.check(&context, &self.settings.update_source, true);
+        }
+        if self.settings.update_auto {
+            context.request_repaint_after_secs(update::EVERY as f32);
+        }
+        if self.update_hidden || self.modal == Modal::Updates {
+            return;
+        }
+        let state = self.updater.state();
+        let release = match &state {
+            update::State::Available(release) if !self.updater.quiet || release.version != self.settings.update_skipped => release.clone(),
+            update::State::Downloading(release, _) | update::State::Ready(release, _) => release.clone(),
+            update::State::Failed(_) if !self.updater.quiet => update::Release::default(),
+            _ => return,
+        };
+        let (mut later, mut skip, mut download, mut install, mut close) = (false, false, false, false, false);
+        egui::Area::new(egui::Id::unique("update-notice")).anchor(egui::Align2::RIGHT_BOTTOM, Vec2::new(-18.0, -44.0)).order(egui::Order::Foreground).show(&context, |ui| {
+            egui::Frame::window(ui.style()).inner_margin(egui::Margin::same(16)).show(ui, |ui| {
+                ui.set_width(340.0);
+                ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+                match &state {
+                    update::State::Failed(error) => {
+                        ui.label(RichText::new("The update did not finish").size(15.0).strong());
+                        ui.colored_label(ui.visuals().error_fg_color, error);
+                        close = ui.button("Close").clicked();
+                    }
+                    update::State::Downloading(_, fraction) => {
+                        ui.label(RichText::new(format!("Downloading Slate {}", release.version)).size(15.0).strong());
+                        ui.add(egui::ProgressBar::new(*fraction).show_percentage());
+                    }
+                    update::State::Ready(..) => {
+                        ui.label(RichText::new(format!("Slate {} is ready to install", release.version)).size(15.0).strong());
+                        ui.label("Slate closes, the setup opens, and your draft is kept.");
+                        ui.horizontal(|ui| {
+                            install = primary(ui, "Install and Restart").clicked();
+                            later = ui.button("Later").clicked();
+                        });
+                    }
+                    _ => {
+                        ui.label(RichText::new(format!("Slate {} is out", release.version)).size(15.0).strong());
+                        ui.weak(format!("You have {}.", env!("CARGO_PKG_VERSION")));
+                        if !release.notes.trim().is_empty() {
+                            egui::ScrollArea::vertical().max_height(120.0).show(ui, |ui| ui.label(release.notes.trim()));
+                        }
+                        ui.horizontal(|ui| {
+                            download = primary(ui, "Update Now").clicked();
+                            later = ui.button("Later").clicked();
+                            skip = ui.button("Skip This Version").clicked();
+                        });
+                    }
+                }
+            });
+        });
+        if download {
+            self.updater.download(&context);
+        }
+        if install && self.updater.install() {
+            context.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        if skip {
+            self.settings.update_skipped = release.version.clone();
+            self.updater.dismiss();
+        }
+        if close {
+            self.updater.dismiss();
+        }
+        if later {
+            self.update_hidden = true;
+        }
+    }
+
     fn find_window(&mut self, ui: &mut egui::Ui) {
         if !self.finding {
             return;
         }
-        let mut open = true;
         let mut message = None;
-        egui::Window::new("Find and replace").open(&mut open).collapsible(false).resizable(false).default_pos(ui.ctx().content_rect().right_top() + Vec2::new(-420.0, 170.0)).show(ui.ctx(), |ui| {
+        let window = egui::Window::new("Find and replace").default_pos(ui.ctx().content_rect().right_top() + Vec2::new(-420.0, 170.0));
+        if dialog(ui.ctx(), window, "Find and replace", |ui| {
             ui.set_width(360.0);
             egui::Grid::new("find").num_columns(2).spacing([10.0, 8.0]).show(ui, |ui| {
                 ui.label("Find");
@@ -1728,8 +2066,9 @@ impl App {
                     message = Some(format!("Replaced {}", plural(self.editor.replace_all(&self.search), "match", "matches")));
                 }
             });
-        });
-        self.finding = open;
+        }) {
+            self.finding = false;
+        }
         if let Some(text) = message {
             self.say(ui, text);
         }
@@ -1763,10 +2102,10 @@ impl eframe::App for App {
             self.splash_screen(ui);
             return;
         }
-        if self.dark_applied != Some(self.settings.dark) {
-            ui.ctx().set_visuals(visuals(self.settings.dark));
-            self.dark_applied = Some(self.settings.dark);
-            self.settings.save();
+        let dark = self.dark(ui.ctx());
+        if self.dark_applied != Some((dark, self.settings.accent)) {
+            ui.ctx().set_visuals(visuals(dark, accent(self.settings.accent, dark)));
+            self.dark_applied = Some((dark, self.settings.accent));
         }
         let before = self.settings.clone();
         let title = format!("{}{} — Slate", self.editor.script.title, if self.dirty() { " •" } else { "" });
@@ -1813,7 +2152,7 @@ impl eframe::App for App {
                 egui::Panel::right("notes").default_size(250.0).show(ui, |ui| self.notes(ui));
             }
         }
-        let colors = palette(self.settings.dark);
+        let colors = palette(dark);
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
             ui.add_enabled_ui(self.modal == Modal::None, |ui| {
                 let story = self.mode != story::Mode::Script;
@@ -1832,6 +2171,7 @@ impl eframe::App for App {
         });
         self.modals(ui);
         self.find_window(ui);
+        self.updates(ui);
         self.editor.track_revisions();
         self.store();
         let now = ui.input(|input| input.time);
@@ -1849,6 +2189,7 @@ impl eframe::App for App {
 }
 
 fn main() -> eframe::Result {
+    log::catch_panics();
     let argument = std::env::args_os().nth(1).map(PathBuf::from);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()

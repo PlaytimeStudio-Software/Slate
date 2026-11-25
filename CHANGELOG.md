@@ -2,6 +2,16 @@
 
 All notable changes to Slate are recorded here.
 
+## 1.1.0 — 2026-11-25
+
+- Automatic updates: Slate checks for a new version when it starts and every three hours, and shows a message with Update Now, Later and Skip This Version. Updates are downloaded, checked against their signature and checksum, and installed with Install and Restart. Help > Check for updates checks by hand and sets the update source.
+- Slate Help (F1) with guides on writing, editing, planning, files, production, appearance, updates and troubleshooting.
+- The Help tab has Slate Help, Shortcuts, Welcome, Check for updates, Error log folder and About Slate.
+- About Slate shows the version, the License Agreement and the Third-Party Notices.
+- Errors, crashes and failed updates are written to `%APPDATA%\Slate\logs\errors.log`.
+- View > Appearance chooses Light, Dark or Match Windows, and an accent color: Slate Blue, Teal, Amber, Rose or Graphite.
+- Windows have a cleaner look: rounded corners, a soft shadow, the title on the left with a close button, and the main action in the accent color.
+
 ## 1.0.1 — 2026-11-25
 
 Slate is now for Windows only.

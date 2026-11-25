@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 const APP: &str = "Slate";
 
-fn data_directory() -> Option<PathBuf> {
+pub fn data_directory() -> Option<PathBuf> {
     std::env::var_os("APPDATA").filter(|value| !value.is_empty()).map(|base| PathBuf::from(base).join(APP))
 }
 
@@ -30,7 +30,8 @@ fn store<T: Serialize>(name: &str, value: &T) {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    pub dark: bool,
+    pub appearance: Appearance,
+    pub accent: usize,
     pub navigator: bool,
     pub notes: bool,
     pub welcome: bool,
@@ -41,11 +42,21 @@ pub struct Settings {
     pub smart_dashes: bool,
     pub spelling: bool,
     pub typewriter: bool,
+    pub update_source: String,
+    pub update_auto: bool,
+    pub update_skipped: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum Appearance {
+    Light,
+    Dark,
+    System,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { dark: false, navigator: true, notes: true, welcome: true, zoom: 1.0, recent: Vec::new(), parentheses: true, smart_quotes: false, smart_dashes: false, spelling: true, typewriter: false }
+        Self { appearance: Appearance::System, accent: 0, navigator: true, notes: true, welcome: true, zoom: 1.0, recent: Vec::new(), parentheses: true, smart_quotes: false, smart_dashes: false, spelling: true, typewriter: false, update_source: crate::update::DEFAULT_SOURCE.to_string(), update_auto: true, update_skipped: String::new() }
     }
 }
 

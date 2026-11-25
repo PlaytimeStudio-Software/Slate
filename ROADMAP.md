@@ -13,7 +13,7 @@ The earlier Electron app has been removed. It defined the behavior this roadmap 
 | Engine | Script model, layout table (10 characters and 6 lines per inch, 54 lines per US Letter page), pagination with (MORE)/(CONT'D), automatic (CONT'D), side-by-side dual dialogue | `crates/slate-core` |
 | Formats | Final Draft and Fountain import and export, plain text and PDF export, `.slate` files | `crates/slate-core` |
 | Editing | Pages in Courier Prime, caret and selection across paragraphs, Tab/Enter element flow, Ctrl+1..9, bold/italic/underline per paragraph, grouped undo and redo, clipboard | `crates/slate-app/src/editor.rs`, `view.rs` |
-| Window | Tabbed ribbon, Navigator with scene lengths, project notes, status bar with zoom and fit width, light and dark themes, welcome window with recent scripts, title page | `crates/slate-app/src/main.rs` |
+| Window | Tabbed ribbon, Navigator with scene lengths, project notes, status bar with zoom and fit width, light, dark and Match Windows modes with accent colors, welcome window with recent scripts, title page, Slate Help guides, automatic updates | `crates/slate-app/src/main.rs` |
 | Files | Native open and save dialogs, last draft reopened at launch | `crates/slate-app/src/files.rs` |
 | Setup | Windows setup with license agreement | `build/installer.nsi` |
 
@@ -85,8 +85,9 @@ Each phase ends with its features covered by tests in the crate that owns them a
 - Waiting on a Final Draft sample that contains a script note, a tagged item and locked pages: the round trip of paragraph notes, tags and locked pages. The first sample had none of these, so their layout in the file is still unconfirmed.
 - Not done: keeping deleted text visible as in a word processor's track changes.
 
-### Phase 8: Updates (small)
-- Automatic updates for the Windows setup.
+### Phase 8: Updates (done)
+- Done: Slate checks a signed `latest.json` on the Huddle server at launch and every three hours, offers Update Now, Later and Skip This Version, checks the download's checksum and runs the setup on Install and Restart. `build/publish-update.cjs` signs and publishes a release.
+- Still to do on a real machine: publish a release after 1.1.0 and update an installed copy from it.
 - Slate is for Windows only; macOS and Linux packages and code signing are not planned.
 
 ### Phase 9: Collaboration (large)
@@ -104,7 +105,7 @@ Each phase ends with its features covered by tests in the crate that owns them a
 | 5 Views and writing modes (done) | none | small to medium |
 | 6 Story tools (done) | none | medium to large |
 | 7 Production (done) | 3, 4 | large |
-| 8 Updates | 1 | small |
+| 8 Updates (done) | 1 | small |
 | 9 Collaboration | 3, hosted server | large |
 
 Phases 1 to 3 make the native app comfortable for daily writing. Phase 4 makes it safe to exchange scripts with Final Draft users. Phases 5 to 7 restore everything the earlier app offered, and 8 and 9 go beyond it.
