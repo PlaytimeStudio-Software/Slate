@@ -669,6 +669,30 @@ impl Editor {
         self.baseline = Some((self.revision, self.script.blocks.clone()));
     }
 
+    /// Accepts or rejects the marked change at `at`; the result is not itself marked as a revision.
+    pub fn resolve_change(&mut self, at: Pos, accept: bool) {
+        if !self.script.blocks[at.block].change_at(at.offset) {
+            return;
+        }
+        self.checkpoint(None);
+        self.script.blocks[at.block].resolve_change(at.offset, accept);
+        self.settle();
+    }
+
+    pub fn reject_changes(&mut self) {
+        self.checkpoint(None);
+        slate_core::production::reject_changes(&mut self.script);
+        self.settle();
+    }
+
+    /// Keeps the caret inside the text after paragraphs changed under it, and stops the change being marked as a revision.
+    fn settle(&mut self) {
+        let block = self.caret.block.min(self.script.blocks.len() - 1);
+        self.caret = Pos { block, offset: self.caret.offset.min(self.script.blocks[block].len()) };
+        self.anchor = None;
+        self.baseline = None;
+    }
+
     /// Applies co-writers' changes. The caret stays where it was in the text, undo keeps only this
     /// writer's own steps, and the changes are not marked as this writer's revisions.
     pub fn apply_remote(&mut self, changes: Vec<slate_core::sync::Change>) {
@@ -1075,6 +1099,31 @@ mod tests {
         editor.script.id_range = IdRange(Some((7000, 8000)));
         editor.script.ensure_ids();
         assert_eq!(editor.script.blocks.iter().map(|block| block.id).collect::<Vec<_>>(), vec![1, 50, 7000]);
+    }
+
+    #[test]
+    fn rejecting_a_change_restores_the_text_without_marking_it_again() {
+        let mut editor = marking(&["The quiet beam sweeps.", "Waves."]);
+        editor.select(Pos { block: 0, offset: 4 }, Pos { block: 0, offset: 10 });
+        editor.insert("slow ");
+        editor.track_revisions();
+        editor.resolve_change(Pos { block: 0, offset: 6 }, false);
+        editor.track_revisions();
+        assert_eq!(editor.script.blocks[0].text, "The  beam sweeps.");
+        editor.resolve_change(Pos { block: 0, offset: 4 }, false);
+        editor.track_revisions();
+        let block = &editor.script.blocks[0];
+        assert_eq!((block.text.as_str(), block.revision, block.deleted.len()), ("The quiet beam sweeps.", None, 0));
+        assert!(block.styles.iter().all(|style| style.revision.is_none()));
+        editor.select(Pos { block: 0, offset: 22 }, Pos { block: 1, offset: 6 });
+        editor.erase(false);
+        editor.insert(" More.");
+        editor.track_revisions();
+        editor.reject_changes();
+        editor.track_revisions();
+        assert_eq!(kinds(&editor), vec![pair(ACTION, "The quiet beam sweeps."), pair(ACTION, "Waves.")]);
+        editor.undo();
+        assert_eq!(editor.script.blocks[0].text, "The quiet beam sweeps. More.");
     }
 
     #[test]

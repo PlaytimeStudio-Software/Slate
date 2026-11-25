@@ -83,6 +83,7 @@ enum Action {
     Split,
     Marking,
     ClearMarks,
+    RejectMarks,
     SceneNumbers,
     LockScenes,
     LockPages,
@@ -775,6 +776,7 @@ impl App {
                     self.editor.edit_script(|script| script.options.marking = marking);
                 }
             }
+            Action::RejectMarks => self.editor.reject_changes(),
             Action::ClearMarks => self.editor.edit_script(|script| {
                 for block in &mut script.blocks {
                     block.clear_revisions();
@@ -974,7 +976,8 @@ impl App {
                 group(ui, "Revisions", |ui| pick(ui, &mut chosen, &[
                     (Icon::Options, "Revision sets", Action::Show(Modal::Revisions), false, true),
                     (Icon::SaveAs, "Mark changes", Action::Marking, options.marking.is_some(), true),
-                    (Icon::Undo, "Clear marks", Action::ClearMarks, false, true),
+                    (Icon::Spelling, "Accept all", Action::ClearMarks, false, true),
+                    (Icon::Undo, "Reject all", Action::RejectMarks, false, true),
                     (Icon::Find, "Compare", Action::Compare, false, true),
                 ]));
                 group(ui, "Numbering", |ui| pick(ui, &mut chosen, &[
@@ -1927,6 +1930,7 @@ impl App {
                     });
                     ui.checkbox(&mut self.pdf.title_page, "Include the title page");
                     ui.checkbox(&mut self.pdf.revision_colors, "Print revised pages in the revision color");
+                    ui.checkbox(&mut self.pdf.deleted_text, "Include deleted text, crossed out (a marked-up review copy)");
                     ui.horizontal(|ui| {
                         if primary(ui, if printing { "Print" } else { "Export" }).clicked() {
                             go = true;
@@ -2502,6 +2506,12 @@ impl eframe::App for App {
         self.editor.smart_dashes = self.settings.smart_dashes;
         self.pages.spelling = self.settings.spelling;
         self.pages.typewriter = self.settings.typewriter;
+        if let Some(word) = self.pages.learned.take() {
+            self.settings.words.push(word);
+        }
+        if self.pages.words != self.settings.words {
+            self.pages.words = self.settings.words.clone();
+        }
         self.story.no_export = self.guest();
         self.pages.layout.show_deleted = self.settings.show_deleted;
         if let Some((end, start, minutes)) = self.sprint {

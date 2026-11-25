@@ -3,7 +3,7 @@ use crate::icons::{self, Icon};
 use crate::spelling::{self, Speller};
 use crate::suggest::candidates;
 use slate_core::layout::speaker;
-use slate_core::model::{Block, Script, KINDS, SCENE_HEADING};
+use slate_core::model::KINDS;
 use eframe::egui::{self, Align2, Color32, FontFamily, FontId, Key, Pos2, Rect, Sense, Stroke, Vec2};
 use slate_core::model::Style;
 use slate_core::paginate::{column, paginate, Pagination};
@@ -38,52 +38,6 @@ pub struct Layout {
     pub show_deleted: bool,
 }
 
-/// Where each character of a paragraph on screen comes from: its offset in the real paragraph, and the revision set if it is deleted text.
-struct Source {
-    block: Option<usize>,
-    characters: Vec<(usize, Option<u8>)>,
-}
-
-fn shown_with_deletions(script: &Script) -> (Script, Vec<Source>) {
-    let mut shown = Script { blocks: Vec::new(), removed_end: Vec::new(), ..script.clone() };
-    let mut sources = Vec::new();
-    let ghosts = |shown: &mut Script, removed: &[Block], sources: &mut Vec<Source>| {
-        for ghost in removed {
-            let set = ghost.revision.and_then(|set| u8::try_from(set).ok()).unwrap_or(0);
-            let kind = if ghost.kind == SCENE_HEADING { slate_core::model::ACTION.to_string() } else { ghost.kind.clone() };
-            let styles = (0..ghost.len()).map(|index| Style { revision: Some(set), ..ghost.styles.get(index).copied().unwrap_or_default() }).collect();
-            shown.blocks.push(Block { kind, text: ghost.text.clone(), styles, id: 0, scene_number: None, dual: false, revision: Some(usize::from(set)), ..Block::default() });
-            sources.push(Source { block: None, characters: (0..ghost.len()).map(|_| (0, Some(set))).collect() });
-        }
-    };
-    for (index, block) in script.blocks.iter().enumerate() {
-        ghosts(&mut shown, &block.removed, &mut sources);
-        let characters: Vec<char> = block.text.chars().collect();
-        let mut text = String::new();
-        let mut styles = Vec::new();
-        let mut map = Vec::new();
-        for at in 0..=characters.len() {
-            for deletion in block.deleted.iter().filter(|deletion| deletion.at == at) {
-                for character in deletion.text.chars() {
-                    text.push(character);
-                    styles.push(Style { revision: Some(deletion.set), ..Style::default() });
-                    map.push((at, Some(deletion.set)));
-                }
-            }
-            if let Some(character) = characters.get(at) {
-                text.push(*character);
-                styles.push(block.styles.get(at).copied().unwrap_or_default());
-                map.push((at, None));
-            }
-        }
-        let revision = block.revision.or_else(|| block.deleted.first().map(|deletion| usize::from(deletion.set)));
-        shown.blocks.push(Block { text, styles, revision, deleted: Vec::new(), removed: Vec::new(), ..block.clone() });
-        sources.push(Source { block: Some(index), characters: map });
-    }
-    ghosts(&mut shown, &script.removed_end, &mut sources);
-    (shown, sources)
-}
-
 impl Layout {
     pub fn refresh(&mut self, editor: &Editor) {
         let script = &editor.script;
@@ -94,7 +48,7 @@ impl Layout {
         self.key = Some((editor.revision, marked));
         self.pagination = paginate(script, false);
         let sources = if marked {
-            let (shown, sources) = shown_with_deletions(script);
+            let (shown, sources) = slate_core::production::with_deletions(script, false);
             self.screen = Some(paginate(&shown, false));
             Some(sources)
         } else {
@@ -254,9 +208,13 @@ pub struct PageView {
     preedit: String,
     speller: Speller,
     context: Option<(Pos, Pos, String)>,
+    menu_at: Option<Pos>,
     pub spelling: bool,
     pub typewriter: bool,
     pub read_only: bool,
+    /// Words the writer added for every script, and one they have just asked to add.
+    pub words: Vec<String>,
+    pub learned: Option<String>,
     pub others: Vec<Other>,
     pub follow: Option<Pos>,
 }
@@ -518,6 +476,7 @@ impl PageView {
                         editor.set_caret(target, extend);
                     }
                     if secondary {
+                        self.menu_at = Some(target);
                         let text = &editor.script.blocks[target.block].text;
                         self.context = spelling::words(text).into_iter().find(|(from, to)| *from <= target.offset && target.offset <= *to).map(|(from, to)| {
                             let word: String = text.chars().skip(from).take(to - from).collect();
@@ -540,7 +499,8 @@ impl PageView {
             }
             let context = self.context.clone();
             let spelling_on = self.spelling;
-            let wrong = context.as_ref().filter(|_| spelling_on).is_some_and(|(_, _, word)| self.speller.wrong(word, &editor.script.dictionary));
+            let known: Vec<String> = editor.script.dictionary.iter().chain(&self.words).cloned().collect();
+            let wrong = context.as_ref().filter(|_| spelling_on).is_some_and(|(_, _, word)| self.speller.wrong(word, &known));
             response.context_menu(|ui| {
                 if let (true, false, Some((from, to, word))) = (wrong, self.read_only, &context) {
                     let found = Speller::suggestions(word);
@@ -557,6 +517,21 @@ impl PageView {
                     if ui.button(format!("Add \"{word}\" to this script's dictionary")).clicked() {
                         let word = word.clone();
                         editor.edit_script(|script| script.dictionary.push(word));
+                        ui.close();
+                    }
+                    if ui.button(format!("Add \"{word}\" to my dictionary, for every script")).clicked() {
+                        self.learned = Some(word.clone());
+                        ui.close();
+                    }
+                    ui.separator();
+                }
+                if let Some(at) = self.menu_at.filter(|at| !self.read_only && editor.script.blocks.get(at.block).is_some_and(|block| block.change_at(at.offset))) {
+                    if ui.button("Accept this change").clicked() {
+                        editor.resolve_change(at, true);
+                        ui.close();
+                    }
+                    if ui.button("Reject this change").clicked() {
+                        editor.resolve_change(at, false);
                         ui.close();
                     }
                     ui.separator();
@@ -655,7 +630,7 @@ impl PageView {
                             continue;
                         }
                         let word: String = block.text.chars().skip(line.offsets[from]).take(to - from).collect();
-                        if word.chars().count() == to - from && self.speller.wrong(&word, &editor.script.dictionary) {
+                        if word.chars().count() == to - from && self.speller.wrong(&word, &known) {
                             let (left, right) = (at.x + from as f32 * cell.x, at.x + to as f32 * cell.x);
                             let y = rect.bottom() - 0.5;
                             let points: Vec<Pos2> = (0..=((right - left) / 2.0) as usize).map(|step| Pos2::new(left + step as f32 * 2.0, y + if step % 2 == 0 { 0.0 } else { 1.6 })).collect();
@@ -767,7 +742,7 @@ impl PageView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use slate_core::model::{Deletion, ACTION};
+    use slate_core::model::{Block, Deletion, Script, ACTION, SCENE_HEADING};
 
     #[test]
     fn every_revision_color_reads_on_light_and_dark_pages() {

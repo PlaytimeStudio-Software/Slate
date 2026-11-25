@@ -59,6 +59,8 @@ pub struct Options {
     pub last_page: usize,
     pub revision_colors: bool,
     pub title_page: bool,
+    /// Prints the text deleted while changes were marked, struck through, for a marked-up review copy.
+    pub deleted_text: bool,
 }
 
 pub fn export(script: &Script) -> Vec<u8> {
@@ -75,6 +77,8 @@ fn escape_into(stream: &mut Vec<u8>, text: &str) {
 }
 
 pub fn export_with(script: &Script, options: &Options) -> Vec<u8> {
+    let marked_up = options.deleted_text.then(|| crate::production::with_deletions(script, true).0);
+    let script = marked_up.as_ref().unwrap_or(script);
     let (width, height) = script.options.page.inches();
     let (width, height) = (width * 72.0, height * 72.0);
     let first_baseline = height - 81.5;

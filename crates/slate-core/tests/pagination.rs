@@ -160,3 +160,59 @@ fn lines_that_lost_words_keep_their_revision_mark() {
     let marks: Vec<Option<usize>> = pagination.pages[0].entries.iter().map(|entry| entry.revision(0)).collect();
     assert_eq!(marks, vec![Some(1), Some(2), None]);
 }
+
+fn marked_paragraph() -> Block {
+    let mut block = Block::new(ACTION, "The slow beam sweeps.");
+    block.mark_revised(4, 9, 0);
+    block.deleted.push(Deletion { at: 4, text: "quiet ".into(), set: 0 });
+    block.deleted.push(Deletion { at: 21, text: " Rain.".into(), set: 0 });
+    block
+}
+
+#[test]
+fn changes_are_accepted_or_rejected_one_at_a_time() {
+    let mut block = marked_paragraph();
+    assert!(block.change_at(4) && block.change_at(6) && block.change_at(21) && !block.change_at(12));
+    assert!(!block.resolve_change(12, true));
+    assert!(block.resolve_change(4, false));
+    assert_eq!((block.text.as_str(), block.deleted.len(), block.deleted[0].at), ("The quiet slow beam sweeps.", 1, 27));
+    assert!(block.styles[4..10].iter().all(|style| style.revision.is_none()));
+    assert!(block.resolve_change(12, false));
+    assert_eq!((block.text.as_str(), block.deleted[0].at, block.revision), ("The quiet beam sweeps.", 22, Some(0)));
+    assert!(block.resolve_change(22, true));
+    assert_eq!((block.text.as_str(), block.deleted.len(), block.revision), ("The quiet beam sweeps.", 0, None));
+    let mut block = marked_paragraph();
+    assert!(block.resolve_change(7, true));
+    assert_eq!(block.text, "The slow beam sweeps.");
+    assert!(block.styles.iter().all(|style| style.revision.is_none()) && block.deleted.len() == 2);
+}
+
+#[test]
+fn rejecting_all_changes_brings_back_the_script_as_it_was() {
+    let mut added = Block::new(ACTION, "A new line.");
+    added.mark_revised(0, 11, 0);
+    let after = Block { removed: vec![Block { revision: Some(0), ..Block::new(ACTION, "A gull cries.") }], ..Block::new(ACTION, "Waves.") };
+    let mut script = Script { blocks: vec![marked_paragraph(), added, after], revisions: vec![RevisionSet::default()], ..Script::default() };
+    script.removed_end.push(Block::new(ACTION, "The end."));
+    slate_core::production::reject_changes(&mut script);
+    assert_eq!(script.blocks.iter().map(|block| block.text.as_str()).collect::<Vec<_>>(), vec!["The quiet beam sweeps. Rain.", "A gull cries.", "Waves.", "The end."]);
+    assert!(script.removed_end.is_empty() && script.blocks.iter().all(|block| block.revision.is_none() && block.deleted.is_empty() && block.removed.is_empty() && block.styles.len() == block.text.chars().count() && block.styles.iter().all(|style| style.revision.is_none())));
+}
+
+#[test]
+fn a_review_pdf_can_include_deleted_text_and_locked_pages_follow_it() {
+    let mut block = Block { id: 5, ..Block::new(ACTION, "The beam sweeps.") };
+    block.deleted.push(Deletion { at: 4, text: "quiet ".into(), set: 0 });
+    let mut script = Script { blocks: vec![block], revisions: vec![RevisionSet::default()], ..Script::default() };
+    script.removed_end.push(Block::new(SCENE_HEADING, "INT. GONE - DAY"));
+    script.locked_pages.push(("1A".into(), 5, 9));
+    let (shown, sources) = slate_core::production::with_deletions(&script, true);
+    assert_eq!(shown.blocks.iter().map(|block| block.text.as_str()).collect::<Vec<_>>(), vec!["The quiet beam sweeps.", "INT. GONE - DAY"]);
+    assert!(shown.blocks[0].styles[4..10].iter().all(|style| style.strike) && !shown.blocks[0].styles[10].strike);
+    assert_eq!(shown.scenes().len(), 0);
+    assert_eq!(shown.locked_pages[0].2, 15);
+    assert_eq!((sources[0].block, sources[1].block), (Some(0), None));
+    let plain = pdf::export_with(&script, &pdf::Options::default());
+    let marked = pdf::export_with(&script, &pdf::Options { deleted_text: true, ..pdf::Options::default() });
+    assert!(marked.len() > plain.len());
+}

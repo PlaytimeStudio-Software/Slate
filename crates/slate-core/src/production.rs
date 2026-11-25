@@ -287,3 +287,95 @@ mod tests {
         ]);
     }
 }
+
+/// Where each character of a paragraph shown with its deleted text comes from: its offset in the real
+/// paragraph, and the revision set if it is deleted text.
+pub struct Source {
+    pub block: Option<usize>,
+    pub characters: Vec<(usize, Option<u8>)>,
+}
+
+/// The script with the text deleted while changes were marked put back where it was, in its revision's
+/// color, for showing on screen or printing a marked-up copy. `strike` also gives that text the
+/// strikethrough style. Returns where each shown paragraph's characters come from.
+pub fn with_deletions(script: &Script, strike: bool) -> (Script, Vec<Source>) {
+    let mut shown = Script { blocks: Vec::new(), removed_end: Vec::new(), ..script.clone() };
+    let mut sources = Vec::new();
+    let gone = |set: u8, style: Style| Style { revision: Some(set), strike: strike || style.strike, ..style };
+    let ghosts = |shown: &mut Script, removed: &[Block], sources: &mut Vec<Source>| {
+        for ghost in removed {
+            let set = ghost.revision.and_then(|set| u8::try_from(set).ok()).unwrap_or(0);
+            // A deleted scene heading must not count as a scene, so it is shown as action.
+            let kind = if ghost.kind == SCENE_HEADING { ACTION.to_string() } else { ghost.kind.clone() };
+            let styles = (0..ghost.len()).map(|index| gone(set, ghost.styles.get(index).copied().unwrap_or_default())).collect();
+            shown.blocks.push(Block { kind, text: ghost.text.clone(), styles, revision: Some(usize::from(set)), ..Block::default() });
+            sources.push(Source { block: None, characters: (0..ghost.len()).map(|_| (0, Some(set))).collect() });
+        }
+    };
+    for (index, block) in script.blocks.iter().enumerate() {
+        ghosts(&mut shown, &block.removed, &mut sources);
+        let characters: Vec<char> = block.text.chars().collect();
+        let mut text = String::new();
+        let mut styles = Vec::new();
+        let mut map = Vec::new();
+        for at in 0..=characters.len() {
+            for deletion in block.deleted.iter().filter(|deletion| deletion.at == at) {
+                for character in deletion.text.chars() {
+                    text.push(character);
+                    styles.push(gone(deletion.set, Style::default()));
+                    map.push((at, Some(deletion.set)));
+                }
+            }
+            if let Some(character) = characters.get(at) {
+                text.push(*character);
+                styles.push(block.styles.get(at).copied().unwrap_or_default());
+                map.push((at, None));
+            }
+        }
+        let revision = block.revision.or_else(|| block.deleted.first().map(|deletion| usize::from(deletion.set)));
+        // A locked page starts at a character of this paragraph, which the deleted text has moved along.
+        for (_, _, offset) in shown.locked_pages.iter_mut().filter(|(_, id, _)| *id == block.id) {
+            *offset = map.iter().position(|(at, deleted)| deleted.is_none() && *at >= *offset).unwrap_or(map.len());
+        }
+        shown.blocks.push(Block { text, styles, revision, deleted: Vec::new(), removed: Vec::new(), ..block.clone() });
+        sources.push(Source { block: Some(index), characters: map });
+    }
+    ghosts(&mut shown, &script.removed_end, &mut sources);
+    (shown, sources)
+}
+
+/// Rejects every marked change: added text and paragraphs go, deleted text and paragraphs come back, and no marks are left.
+pub fn reject_changes(script: &mut Script) {
+    let restored = |ghost: Block| {
+        let mut block = Block { id: 0, removed: Vec::new(), deleted: Vec::new(), ..ghost };
+        block.clear_revisions();
+        block
+    };
+    let mut blocks = Vec::new();
+    for mut block in std::mem::take(&mut script.blocks) {
+        blocks.extend(std::mem::take(&mut block.removed).into_iter().map(restored));
+        let added_whole = !block.is_empty() && block.styles.iter().all(|style| style.revision.is_some()) && block.deleted.is_empty();
+        let characters: Vec<(char, Style)> = block.text.chars().zip(block.styles.iter().copied()).collect();
+        let mut kept: Vec<(char, Style)> = Vec::new();
+        for at in 0..=characters.len() {
+            for deletion in block.deleted.iter().filter(|deletion| deletion.at == at) {
+                kept.extend(deletion.text.chars().map(|character| (character, Style::default())));
+            }
+            kept.extend(characters.get(at).filter(|(_, style)| style.revision.is_none()));
+        }
+        // A paragraph made entirely of added text was itself added in this revision.
+        if added_whole {
+            continue;
+        }
+        block.text = kept.iter().map(|(character, _)| character).collect();
+        block.styles = kept.into_iter().map(|(_, style)| style).collect();
+        block.clear_revisions();
+        blocks.push(block);
+    }
+    blocks.extend(std::mem::take(&mut script.removed_end).into_iter().map(restored));
+    if blocks.is_empty() {
+        blocks.push(Block::new(SCENE_HEADING, ""));
+    }
+    script.blocks = blocks;
+    script.ensure_ids();
+}

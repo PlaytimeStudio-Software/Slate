@@ -234,6 +234,48 @@ impl Block {
         self.revision = Some(set);
     }
 
+    /// Whether a marked change sits at `offset`: text deleted there, or added text around it.
+    pub fn change_at(&self, offset: usize) -> bool {
+        self.deleted.iter().any(|deletion| deletion.at == offset) || self.added_run(offset).is_some()
+    }
+
+    fn added_run(&self, offset: usize) -> Option<(usize, usize)> {
+        let marked = |index: usize| self.styles.get(index).is_some_and(|style| style.revision.is_some());
+        let inside = if marked(offset) { offset } else { offset.checked_sub(1).filter(|before| marked(*before))? };
+        let from = (0..=inside).rev().take_while(|index| marked(*index)).last()?;
+        let to = (inside..self.len()).take_while(|index| marked(*index)).last()? + 1;
+        Some((from, to))
+    }
+
+    /// Accepts or rejects the marked change at `offset`. Accepting keeps the text as it reads now; rejecting
+    /// puts deleted text back, or takes added text out. Returns whether there was a change there.
+    pub fn resolve_change(&mut self, offset: usize, accept: bool) -> bool {
+        if self.deleted.iter().any(|deletion| deletion.at == offset) {
+            let text: String = self.deleted.iter().filter(|deletion| deletion.at == offset).map(|deletion| deletion.text.as_str()).collect();
+            self.deleted.retain(|deletion| deletion.at != offset);
+            if !accept {
+                let length = text.chars().count();
+                self.insert(offset, &text, Style::default());
+                self.deleted.iter_mut().filter(|deletion| deletion.at > offset).for_each(|deletion| deletion.at += length);
+            }
+        } else if let Some((from, to)) = self.added_run(offset) {
+            if accept {
+                self.styles[from..to].iter_mut().for_each(|style| style.revision = None);
+            } else {
+                self.remove(from, to);
+                for deletion in &mut self.deleted {
+                    deletion.at = if deletion.at >= to { deletion.at - (to - from) } else { deletion.at.min(from) };
+                }
+            }
+        } else {
+            return false;
+        }
+        if self.deleted.is_empty() && self.removed.is_empty() && self.styles.iter().all(|style| style.revision.is_none()) {
+            self.revision = None;
+        }
+        true
+    }
+
     pub fn clear_revisions(&mut self) {
         self.revision = None;
         self.deleted.clear();
