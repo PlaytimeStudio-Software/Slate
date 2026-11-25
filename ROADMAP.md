@@ -12,14 +12,14 @@ The earlier Electron app has been removed. It defined the behavior this roadmap 
 |---|---|---|
 | Engine | Script model, layout table (10 characters and 6 lines per inch, 54 lines per US Letter page), pagination with (MORE)/(CONT'D), automatic (CONT'D), side-by-side dual dialogue | `crates/slate-core` |
 | Formats | Final Draft and Fountain import and export, plain text and PDF export, `.slate` files | `crates/slate-core` |
-| Editing | Pages in Courier Prime, caret and selection across paragraphs, Tab/Enter element flow, Ctrl/Cmd+1..9, bold/italic/underline per paragraph, grouped undo and redo, clipboard | `crates/slate-app/src/editor.rs`, `view.rs` |
+| Editing | Pages in Courier Prime, caret and selection across paragraphs, Tab/Enter element flow, Ctrl+1..9, bold/italic/underline per paragraph, grouped undo and redo, clipboard | `crates/slate-app/src/editor.rs`, `view.rs` |
 | Window | Tabbed ribbon, Navigator with scene lengths, project notes, status bar with zoom and fit width, light and dark themes, welcome window with recent scripts, title page | `crates/slate-app/src/main.rs` |
 | Files | Native open and save dialogs, last draft reopened at launch | `crates/slate-app/src/files.rs` |
 | Setup | Windows setup with license agreement | `build/installer.nsi` |
 
 ### Known gaps in what exists
 
-- The Windows and macOS builds have not been run on those systems.
+- The Windows build has not been run on Windows.
 - File dialogs and printing are untested outside development.
 
 ## Phases
@@ -37,12 +37,12 @@ Each phase ends with its features covered by tests in the crate that owns them a
 - Typing options (Format tab): automatic (CONT'D), saved with the script; brackets on new parentheticals, curly quotes and dashes from two hyphens, saved on the computer.
 
 ### Phase 3: Editing depth (done)
-- Find and replace (Ctrl/Cmd+F) with match case, whole words, previous/next, replace and replace all.
+- Find and replace (Ctrl+F) with match case, whole words, previous/next, replace and replace all.
 - Inline styling: bold, italic, underline, strikethrough and highlight on any part of a paragraph, stored per character; with no selection the buttons set the style of what is typed next. Round-trips through Final Draft (including strikeout and highlight) and Fountain (bold, italic, underline).
 - Character manager: rename a character everywhere (cues, action and beats), highlight colors for cues, jump to the first speech.
 - Spelling: English dictionary (SCOWL/Hunspell) bundled, misspellings underlined, suggestions and "add to this script's dictionary" on right-click, words in capitals skipped.
 - Paragraph notes shown in the notes panel and marked in the page margin; alternate dialogue per line; custom elements with their own indent, width, alignment and capitals; insert symbol.
-- Word movement and selection (Ctrl/Option+arrows, double- and triple-click), Page Up/Down, Ctrl/Cmd+Home/End.
+- Word movement and selection (Ctrl+arrows, double- and triple-click), Page Up/Down, Ctrl+Home/End.
 - Input-method composition is wired in but untested; it needs checking with a Chinese or Japanese input method on a real machine.
 - Known limit: in Fountain, two differently emphasized runs that touch (for example bold directly followed by italic) cannot be written unambiguously and may read back as plain text.
 
@@ -56,9 +56,9 @@ Each phase ends with its features covered by tests in the crate that owns them a
 - Not covered: scanned (image-only) PDFs, which need text recognition.
 
 ### Phase 5: Views and writing modes (done)
-- Focus mode (View tab or Ctrl/Cmd+Shift+F) shows only the page; typewriter scrolling keeps the caret line in the middle of the window.
+- Focus mode (View tab or Ctrl+Shift+F) shows only the page; typewriter scrolling keeps the caret line in the middle of the window.
 - Statistics: pages, scenes, words, speaking parts, dialogue per character, interior/exterior and day/night splits, scene lengths.
-- Read aloud with the computer's own voice (Windows speech, macOS `say`, eSpeak or Speech Dispatcher on Linux): current scene, from the caret, or the whole script. One voice for everyone; voices per character are not done.
+- Read aloud with Windows' own voice: current scene, from the caret, or the whole script. One voice for everyone; voices per character are not done.
 - Sprint timer in the status bar with words written, and a summary when it ends.
 - Accessibility: the window exposes its controls to screen readers, and the page is announced as the screenplay text area. A full keyboard and contrast pass is still to do.
 - System clipboard support was switched on, so copy and paste now work with other programs.
@@ -85,9 +85,9 @@ Each phase ends with its features covered by tests in the crate that owns them a
 - Waiting on a Final Draft sample that contains a script note, a tagged item and locked pages: the round trip of paragraph notes, tags and locked pages. The first sample had none of these, so their layout in the file is still unconfirmed.
 - Not done: keeping deleted text visible as in a word processor's track changes.
 
-### Phase 8: Platform and distribution (medium)
-- macOS app bundle and disk image; Linux package.
-- Code-signed installers and automatic updates.
+### Phase 8: Updates (small)
+- Automatic updates for the Windows setup.
+- Slate is for Windows only; macOS and Linux packages and code signing are not planned.
 
 ### Phase 9: Collaboration (large)
 - Live shared sessions with presence and remote cursors, and chat.
@@ -104,7 +104,7 @@ Each phase ends with its features covered by tests in the crate that owns them a
 | 5 Views and writing modes (done) | none | small to medium |
 | 6 Story tools (done) | none | medium to large |
 | 7 Production (done) | 3, 4 | large |
-| 8 Platform and distribution | 1 | medium |
+| 8 Updates | 1 | small |
 | 9 Collaboration | 3, hosted server | large |
 
 Phases 1 to 3 make the native app comfortable for daily writing. Phase 4 makes it safe to exchange scripts with Final Draft users. Phases 5 to 7 restore everything the earlier app offered, and 8 and 9 go beyond it.

@@ -4,7 +4,7 @@ All notable changes to Slate are recorded here.
 
 ## 1.0.0 — 2026-11-24
 
-First release of Slate as a native desktop application, written in Rust, for Windows, macOS and Linux.
+First release of Slate as a native desktop application, written in Rust, for Windows.
 
 ### Install and launch
 
@@ -17,7 +17,7 @@ First release of Slate as a native desktop application, written in Rust, for Win
 
 - Industry-standard pages as you type: US Letter or A4, Courier Prime, page breaks, page numbers, (MORE) and (CONT'D).
 - Screenplay, multicam and stage-play layouts.
-- Tab and Enter move between elements the way screenwriters expect; Enter on an empty line opens an element picker; Ctrl/Cmd+1 to 9 choose an element.
+- Tab and Enter move between elements the way screenwriters expect; Enter on an empty line opens an element picker; Ctrl+1 to 9 choose an element.
 - Suggestions while typing for character names, extensions such as V.O. and O.S., scene intros, locations, times of day and transitions.
 - Automatic (CONT'D) when a character speaks again in the same scene.
 - Dual dialogue side by side.

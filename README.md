@@ -1,6 +1,6 @@
 # Slate Screenwriting Studio
 
-Slate is Playtime Studio's desktop screenwriting application. It is a native Rust program for Windows, macOS, and Linux: it lays scripts out on industry-standard pages as you type, reads and writes Final Draft (`.fdx`) and Fountain files, and exports PDF.
+Slate is Playtime Studio's desktop screenwriting application. It is a native Rust program for Windows: it lays scripts out on industry-standard pages as you type, reads and writes Final Draft (`.fdx`) and Fountain files, and exports PDF.
 
 ## Install
 
@@ -20,12 +20,9 @@ sudo apt-get install gcc-mingw-w64-x86-64 nsis
 build/windows-setup.sh
 ```
 
-The result is `release/Slate Setup <version>.exe`. The **Build installers** workflow in the repository's **Actions** tab does the same on GitHub's machines for Windows, macOS and Linux, if Actions is available on the account.
+The result is `release/Slate Setup <version>.exe`, a setup program that shows a welcome page and the license agreement, which must be accepted to install, then asks whether to install for everyone who uses the computer or only for the current user. Installing for everyone asks for administrator approval.
 
-- **Windows:** `Slate Setup <version>.exe`, a setup program that shows a welcome page and the license agreement, which must be accepted to install, then asks whether to install for everyone who uses the computer or only for the current user. Installing for everyone asks for administrator approval.
-- **macOS and Linux:** the `slate` program file. Packaged installers for these systems are on the roadmap.
-
-The builds are not code-signed, so Windows SmartScreen and macOS Gatekeeper warn on first launch.
+The setup is not code-signed, so Windows SmartScreen warns on first launch.
 
 ## Run from source
 
