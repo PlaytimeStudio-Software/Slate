@@ -60,7 +60,7 @@ Each phase ends with its features covered by tests in the crate that owns them a
 - Statistics: pages, scenes, words, speaking parts, dialogue per character, interior/exterior and day/night splits, scene lengths.
 - Read aloud with Windows' own voice: current scene, from the caret, or the whole script. Each character can have their own voice, and a narrator voice reads the rest.
 - Sprint timer in the status bar with words written, and a summary when it ends.
-- Accessibility: the window exposes its controls to screen readers, and the page is announced as the screenplay text area. A full keyboard and contrast pass is still to do.
+- Accessibility: the window exposes its controls to screen readers, and the page is announced as the screenplay text area. F6 moves between the page and the rest of the window, keyboard focus is outlined in the accent color, ribbon buttons are named for screen readers, and text and revision colors meet the WCAG AA contrast ratio in light and dark mode.
 - System clipboard support was switched on, so copy and paste now work with other programs.
 - Split view moves to phase 6, where the cards and outline it shows are built.
 

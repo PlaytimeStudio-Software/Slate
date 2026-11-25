@@ -122,10 +122,14 @@ pub fn tool(ui: &mut egui::Ui, icon: Icon, label: &str, selected: bool, enabled:
         let fill = if selected { visuals.widgets.active.bg_fill } else { visuals.widgets.hovered.bg_fill };
         ui.painter().rect_filled(rect, 8.0, fill);
     }
+    if response.has_focus() {
+        ui.painter().rect_stroke(rect, 8.0, Stroke::new(2.0, visuals.hyperlink_color), egui::StrokeKind::Inside);
+    }
     let color = if enabled { visuals.text_color() } else { visuals.weak_text_color() };
     let icon_rect = Rect::from_center_size(Pos2::new(rect.center().x, rect.top() + 17.0), Vec2::splat(22.0));
     paint(ui.painter(), icon_rect, icon, color);
     ui.painter().galley(Pos2::new(rect.center().x - galley.size().x / 2.0, rect.bottom() - galley.size().y - 5.0), galley, color);
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, selected, label));
     response.on_hover_cursor(if enabled { egui::CursorIcon::PointingHand } else { egui::CursorIcon::Default })
 }
 
@@ -137,7 +141,11 @@ pub fn small(ui: &mut egui::Ui, icon: Icon, hint: &str, selected: bool, enabled:
         let fill = if selected { visuals.widgets.active.bg_fill } else { visuals.widgets.hovered.bg_fill };
         ui.painter().rect_filled(rect, 6.0, fill);
     }
+    if response.has_focus() {
+        ui.painter().rect_stroke(rect, 6.0, Stroke::new(2.0, visuals.hyperlink_color), egui::StrokeKind::Inside);
+    }
     let color = if enabled { visuals.text_color() } else { visuals.weak_text_color() };
     paint(ui.painter(), Rect::from_center_size(rect.center(), Vec2::splat(18.0)), icon, color);
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, selected, hint));
     response.on_hover_text(hint)
 }

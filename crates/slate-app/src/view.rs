@@ -193,10 +193,34 @@ impl Layout {
     }
 }
 
-fn revision_color(script: &slate_core::Script, set: usize) -> Color32 {
+fn luminance(color: Color32) -> f32 {
+    let channel = |value: u8| {
+        let value = f32::from(value) / 255.0;
+        if value <= 0.03928 { value / 12.92 } else { ((value + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * channel(color.r()) + 0.7152 * channel(color.g()) + 0.0722 * channel(color.b())
+}
+
+fn contrast(left: Color32, right: Color32) -> f32 {
+    let (left, right) = (luminance(left), luminance(right));
+    (left.max(right) + 0.05) / (left.min(right) + 0.05)
+}
+
+/// Darkens or lightens a color, keeping its hue, until it reads on `paper` at the WCAG AA ratio for text.
+fn readable(color: Color32, paper: Color32) -> Color32 {
+    let toward: f32 = if luminance(paper) > 0.2 { 0.0 } else { 255.0 };
+    let mix = |value: u8, amount: f32| (f32::from(value) + (toward - f32::from(value)) * amount).round() as u8;
+    (0..=20)
+        .map(|step| step as f32 / 20.0)
+        .map(|amount| Color32::from_rgb(mix(color.r(), amount), mix(color.g(), amount), mix(color.b(), amount)))
+        .find(|candidate| contrast(*candidate, paper) >= 4.5)
+        .unwrap_or(if toward == 0.0 { Color32::BLACK } else { Color32::WHITE })
+}
+
+fn revision_color(script: &slate_core::Script, set: usize, paper: Color32) -> Color32 {
     let colors = &slate_core::production::REVISION_COLORS;
     let [red, green, blue] = script.revisions.get(set).map_or(colors[0].1, |revision| colors[revision.color % colors.len()].1);
-    Color32::from_rgb(red, green, blue)
+    readable(Color32::from_rgb(red, green, blue), paper)
 }
 
 pub struct Palette {
@@ -253,6 +277,12 @@ impl PageView {
 
     pub fn fit_zoom(available: f32) -> f32 {
         ((available - 48.0) / (PAGE_INCHES.x * 96.0)).clamp(0.5, 2.0)
+    }
+
+    pub fn release_focus(&self, ui: &egui::Ui) {
+        if let Some(id) = self.id {
+            ui.memory_mut(|memory| memory.surrender_focus(id));
+        }
     }
 
     pub fn has_focus(&self, ui: &egui::Ui) -> bool {
@@ -575,7 +605,7 @@ impl PageView {
                         painter.rect_filled(span, 0.0, palette.highlight);
                     }
                     let text: String = characters[start..end].iter().collect();
-                    let ink = style.revision.map_or(palette.ink, |set| revision_color(&editor.script, usize::from(set)));
+                    let ink = style.revision.map_or(palette.ink, |set| revision_color(&editor.script, usize::from(set), palette.paper));
                     let galley = painter.layout_no_wrap(text, FontId::new(font_size, family(&style)), ink);
                     painter.galley(span.min + Vec2::new(0.0, (cell.y - galley.size().y) / 2.0), galley, ink);
                     if style.underline {
@@ -614,7 +644,7 @@ impl PageView {
                     painter.text(origin(line.page) + Vec2::new(6.1 * inch, line.row as f32 * cell.y), Align2::LEFT_TOP, number, font, palette.ink);
                 }
                 if let Some(set) = line.revision {
-                    painter.text(origin(line.page) + Vec2::new(6.4 * inch, line.row as f32 * cell.y), Align2::LEFT_TOP, "*", FontId::new(font_size, family(&Style::default())), revision_color(&editor.script, set));
+                    painter.text(origin(line.page) + Vec2::new(6.4 * inch, line.row as f32 * cell.y), Align2::LEFT_TOP, "*", FontId::new(font_size, family(&Style::default())), revision_color(&editor.script, set, palette.paper));
                 }
             }
             if let Some((page, row, column)) = self.layout.cell(editor.caret) {
@@ -680,6 +710,18 @@ impl PageView {
 mod tests {
     use super::*;
     use slate_core::model::{Deletion, ACTION};
+
+    #[test]
+    fn every_revision_color_reads_on_light_and_dark_pages() {
+        for paper in [Color32::WHITE, Color32::from_rgb(0x2b, 0x2e, 0x32)] {
+            for (_, [red, green, blue]) in slate_core::production::REVISION_COLORS {
+                let shown = readable(Color32::from_rgb(red, green, blue), paper);
+                assert!(contrast(shown, paper) >= 4.5, "{shown:?} on {paper:?}");
+            }
+        }
+        let blue = Color32::from_rgb(0x2d, 0x5b, 0x9d);
+        assert_eq!(readable(blue, Color32::WHITE), blue);
+    }
 
     #[test]
     fn deleted_text_shows_on_screen_but_not_on_the_printed_pages() {

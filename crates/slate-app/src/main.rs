@@ -26,8 +26,9 @@ use view::{PageView, Palette};
 
 const TABS: [&str; 9] = ["Home", "File", "Edit", "Insert", "View", "Format", "Tools", "Production", "Help"];
 const SYMBOLS: [&str; 30] = ["©", "®", "™", "•", "—", "–", "…", "§", "¶", "†", "‡", "°", "±", "×", "÷", "½", "¼", "¾", "€", "£", "¥", "¢", "“", "”", "‘", "’", "«", "»", "♪", "♥"];
-const SHORTCUTS: [(&str, &str); 22] = [
+const SHORTCUTS: [(&str, &str); 23] = [
     ("F1", "Slate Help"),
+    ("F6", "Move between the page and the rest of the window; then Tab moves through the buttons"),
     ("Tab", "Move to the element that usually comes next, or accept a suggestion"),
     ("Shift + Tab", "Step back through the elements"),
     ("Enter", "Start the next paragraph; on an empty line, choose an element"),
@@ -186,7 +187,7 @@ fn fonts() -> FontDefinitions {
     fonts
 }
 
-pub const ACCENTS: [(&str, u32, u32); 5] = [("Slate Blue", 0x2f6fde, 0x5b9bff), ("Teal", 0x0f8487, 0x3cc4c0), ("Amber", 0xa8650f, 0xf0b44c), ("Rose", 0xc2416b, 0xf07a9c), ("Graphite", 0x4b5563, 0xa3acb7)];
+pub const ACCENTS: [(&str, u32, u32); 5] = [("Slate Blue", 0x2f6fde, 0x5b9bff), ("Teal", 0x0d7b7e, 0x3cc4c0), ("Amber", 0xa8650f, 0xf0b44c), ("Rose", 0xc2416b, 0xf07a9c), ("Graphite", 0x4b5563, 0xa3acb7)];
 
 fn accent(index: usize, dark: bool) -> Color32 {
     let (_, light, night) = ACCENTS[index.min(ACCENTS.len() - 1)];
@@ -210,6 +211,7 @@ fn visuals(dark: bool, accent: Color32) -> egui::Visuals {
     visuals.window_shadow = egui::Shadow { offset: [0, 10], blur: 32, spread: 0, color: Color32::from_black_alpha(if dark { 110 } else { 40 }) };
     visuals.popup_shadow = egui::Shadow { offset: [0, 4], blur: 14, spread: 0, color: Color32::from_black_alpha(if dark { 90 } else { 30 }) };
     visuals.override_text_color = Some(ink);
+    visuals.weak_text_color = Some(if dark { rgb(0x9ea2a8) } else { rgb(0x666a70) });
     visuals.hyperlink_color = accent;
     visuals.selection.bg_fill = accent.gamma_multiply(if dark { 0.45 } else { 0.28 });
     visuals.selection.stroke = Stroke::new(1.0, ink);
@@ -224,6 +226,8 @@ fn visuals(dark: bool, accent: Color32) -> egui::Visuals {
         widget.expansion = 0.0;
     }
     visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, line);
+    // egui draws a focused widget with the active style, so its outline is what shows keyboard focus.
+    visuals.widgets.active.bg_stroke = Stroke::new(2.0, accent);
     visuals
 }
 
@@ -245,6 +249,10 @@ fn dialog<R>(context: &egui::Context, window: egui::Window<'_>, title: &str, con
                 if response.hovered() {
                     ui.painter().rect_filled(rect, 6.0, ui.visuals().widgets.hovered.bg_fill);
                 }
+                if response.has_focus() {
+                    ui.painter().rect_stroke(rect, 6.0, Stroke::new(2.0, ui.visuals().hyperlink_color), egui::StrokeKind::Inside);
+                }
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Close"));
                 let stroke = Stroke::new(1.5, ui.visuals().text_color());
                 let cross = egui::Rect::from_center_size(rect.center(), Vec2::splat(9.0));
                 ui.painter().line_segment([cross.left_top(), cross.right_bottom()], stroke);
@@ -511,6 +519,13 @@ impl App {
         let ctrl = Modifiers::CTRL;
         if pressed(Modifiers::NONE, Key::F1) {
             self.modal = Modal::Help;
+        }
+        if pressed(Modifiers::NONE, Key::F6) {
+            if self.pages.has_focus(ui) {
+                self.pages.release_focus(ui);
+            } else {
+                self.pages.focus = true;
+            }
         }
         let shifted = Modifiers::CTRL | Modifiers::SHIFT;
         if pressed(shifted, Key::S) {

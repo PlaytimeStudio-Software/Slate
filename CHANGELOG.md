@@ -6,6 +6,7 @@ All notable changes to Slate are recorded here.
 
 - While Mark changes is on, deleted words and paragraphs stay on screen crossed out in the revision color, and View > Deleted text hides them. Printed pages and exports leave them out, and lines that only lost words still get their revision asterisk. Clear marks removes them.
 - Revision marks no longer color the character beside a deletion.
+- Accessibility: F6 moves between the page and the rest of the window, and the button that has keyboard focus is outlined in the accent color. Screen readers name every ribbon button. Faded text, the Teal accent and revision colors on screen meet the WCAG AA contrast ratio in light and dark mode.
 - Read aloud can give each character their own Windows voice (Tools > Characters), and a Narrator voice reads everything else. Text in other languages and accents is passed to Windows speech correctly, and no console window opens while it reads.
 
 ## 1.1.0 — 2026-11-25
