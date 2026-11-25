@@ -11,6 +11,7 @@ All notable changes to Slate are recorded here.
 - Errors, crashes and failed updates are written to `%APPDATA%\Slate\logs\errors.log`.
 - View > Appearance chooses Light, Dark or Match Windows, and an accent color: Slate Blue, Teal, Amber, Rose or Graphite.
 - Windows have a cleaner look: rounded corners, a soft shadow, the title on the left with a close button, and the main action in the accent color.
+- The splash screen no longer says "Internal use only".
 
 ## 1.0.1 — 2026-11-25
 
