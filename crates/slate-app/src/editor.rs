@@ -51,6 +51,8 @@ pub struct Editor {
     pub caret: Pos,
     pub anchor: Option<Pos>,
     pub revision: u64,
+    /// Different for every editor, so something cached for one script and change count is never taken for another's.
+    pub serial: u64,
     pub smart_quotes: bool,
     pub smart_dashes: bool,
     pub parentheses: bool,
@@ -111,7 +113,9 @@ impl Editor {
             script.blocks.push(Block::new(SCENE_HEADING, ""));
         }
         script.ensure_ids();
-        Self { script, caret: Pos::default(), anchor: None, revision: 0, smart_quotes: false, smart_dashes: false, parentheses: true, pending: None, baseline: None, undo: Vec::new(), redo: Vec::new(), run: None }
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let serial = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Self { script, caret: Pos::default(), anchor: None, revision: 0, serial, smart_quotes: false, smart_dashes: false, parentheses: true, pending: None, baseline: None, undo: Vec::new(), redo: Vec::new(), run: None }
     }
 
     pub fn block(&self) -> &Block {

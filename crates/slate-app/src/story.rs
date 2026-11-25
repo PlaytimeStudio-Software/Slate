@@ -1,6 +1,7 @@
 use crate::editor::Editor;
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, Vec2};
-use slate_core::paginate::{paginate, scene_eighths};
+use slate_core::paginate::{paginate, scene_eighths, Pagination};
+use std::rc::Rc;
 use slate_core::{Beat, Script};
 
 const CARD: Vec2 = Vec2::new(210.0, 120.0);
@@ -21,6 +22,7 @@ pub struct Story {
     pub message: Option<String>,
     /// A guest in a live session may not export or print the host's script.
     pub no_export: bool,
+    paged: Option<((u64, u64), Rc<Pagination>)>,
     beat: Option<u32>,
     scene: Option<usize>,
     archived: bool,
@@ -247,10 +249,23 @@ impl Story {
         (beat != *original).then(|| -> Change { Box::new(move |script| script.beats[index] = beat) })
     }
 
+    /// The script's pages, worked out again only when the script has changed.
+    fn pagination(&mut self, editor: &Editor) -> Rc<Pagination> {
+        let key = (editor.serial, editor.revision);
+        match &self.paged {
+            Some((known, pages)) if *known == key => pages.clone(),
+            _ => {
+                let pages = Rc::new(paginate(&editor.script, false));
+                self.paged = Some((key, pages.clone()));
+                pages
+            }
+        }
+    }
+
     pub fn cards(&mut self, ui: &mut egui::Ui, editor: &mut Editor) -> Option<usize> {
         let mut change: Option<Change> = None;
         let mut jump = None;
-        let pagination = paginate(&editor.script, false);
+        let pagination = self.pagination(editor);
         let scenes = editor.script.scenes();
         ui.horizontal(|ui| {
             ui.heading("Scene cards");
@@ -346,7 +361,7 @@ impl Story {
     pub fn outline(&mut self, ui: &mut egui::Ui, editor: &mut Editor) -> Option<usize> {
         let mut change: Option<Change> = None;
         let mut jump = None;
-        let pagination = paginate(&editor.script, false);
+        let pagination = self.pagination(editor);
         let scenes = editor.script.scenes();
         ui.heading("Outline");
         ui.add_space(6.0);
@@ -407,8 +422,8 @@ impl Story {
 
     pub fn structure(&mut self, ui: &mut egui::Ui, editor: &mut Editor) -> Option<usize> {
         let mut jump = None;
+        let pagination = self.pagination(editor);
         let script = &editor.script;
-        let pagination = paginate(script, false);
         let total = pagination.pages.len().max(1) as f32;
         let page_of = |block: usize| pagination.page_by_block[block].trim_end_matches(|character: char| character.is_alphabetic()).parse::<f32>().unwrap_or(1.0);
         ui.heading("Story structure");

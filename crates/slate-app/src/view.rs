@@ -31,7 +31,7 @@ pub struct Line {
 
 #[derive(Default)]
 pub struct Layout {
-    key: Option<(u64, bool)>,
+    key: Option<(u64, u64, bool)>,
     pub pagination: Pagination,
     screen: Option<Pagination>,
     pub lines: Vec<Line>,
@@ -42,10 +42,11 @@ impl Layout {
     pub fn refresh(&mut self, editor: &Editor) {
         let script = &editor.script;
         let marked = self.show_deleted && (!script.removed_end.is_empty() || script.blocks.iter().any(|block| !block.deleted.is_empty() || !block.removed.is_empty()));
-        if self.key == Some((editor.revision, marked)) {
+        let key = (editor.serial, editor.revision, marked);
+        if self.key == Some(key) {
             return;
         }
-        self.key = Some((editor.revision, marked));
+        self.key = Some(key);
         self.pagination = paginate(script, false);
         let sources = if marked {
             let (shown, sources) = slate_core::production::with_deletions(script, false);

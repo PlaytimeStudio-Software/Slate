@@ -23,7 +23,11 @@ fn load<T: for<'de> Deserialize<'de>>(name: &str) -> Option<T> {
 
 fn store<T: Serialize>(name: &str, value: &T) {
     if let (Some(path), Ok(text)) = (data_file(name), serde_json::to_string(value)) {
-        let _ = fs::write(path, text);
+        // Written beside the file and then moved over it, so a crash or power cut mid-write can't leave half a file.
+        let partial = path.with_extension("part");
+        if fs::write(&partial, text).is_ok() {
+            let _ = fs::rename(partial, path);
+        }
     }
 }
 
@@ -86,6 +90,44 @@ pub struct Session {
     pub script: Script,
     pub path: Option<PathBuf>,
     pub dirty: bool,
+}
+
+/// Keeps the draft on disk from a thread of its own, so a long script never makes typing wait for the disk.
+pub struct DraftSaver {
+    drafts: Option<std::sync::mpsc::Sender<Session>>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Default for DraftSaver {
+    fn default() -> Self {
+        let (drafts, waiting) = std::sync::mpsc::channel::<Session>();
+        let worker = std::thread::spawn(move || {
+            while let Ok(mut draft) = waiting.recv() {
+                while let Ok(newer) = waiting.try_recv() {
+                    draft = newer;
+                }
+                draft.save();
+            }
+        });
+        Self { drafts: Some(drafts), worker: Some(worker) }
+    }
+}
+
+impl DraftSaver {
+    pub fn keep(&self, draft: Session) {
+        if let Some(drafts) = &self.drafts {
+            let _ = drafts.send(draft);
+        }
+    }
+
+    /// Keeps the last draft and waits until it is on disk, for when Slate closes.
+    pub fn finish(&mut self, draft: Session) {
+        self.keep(draft);
+        self.drafts = None;
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
 }
 
 impl Session {

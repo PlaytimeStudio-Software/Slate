@@ -136,7 +136,9 @@ struct App {
     editor: Editor,
     path: Option<PathBuf>,
     saved: u64,
-    stored: Option<u64>,
+    stored: Option<(u64, u64)>,
+    store_due: Option<f64>,
+    saver: files::DraftSaver,
     settings: Settings,
     pages: PageView,
     tab: usize,
@@ -169,6 +171,7 @@ struct App {
     updater: update::Updater,
     update_hidden: bool,
     help_topic: usize,
+    words: ((u64, u64), usize),
     live: Option<live::Session>,
     own_draft: Option<(Editor, Option<PathBuf>, u64)>,
     joining: Option<std::thread::JoinHandle<Result<(live::Session, Script), String>>>,
@@ -186,6 +189,7 @@ fn person_color(index: usize) -> Color32 {
     rgb(PEOPLE[index % PEOPLE.len()])
 }
 
+const DRAFT_DELAY: f64 = 1.0;
 const GUESTS_CANNOT_SAVE: &str = "Only the host can save during a live session.";
 
 fn rgb(hex: u32) -> Color32 {
@@ -412,6 +416,8 @@ impl App {
             path: None,
             saved: 0,
             stored: None,
+            store_due: None,
+            saver: files::DraftSaver::default(),
             modal: if settings.welcome && argument.is_none() { Modal::Welcome } else { Modal::None },
             settings,
             pages: PageView::focused(),
@@ -444,6 +450,7 @@ impl App {
             updater: update::Updater::default(),
             update_hidden: false,
             help_topic: 0,
+            words: ((0, 0), 0),
             live: None,
             own_draft: None,
             joining: None,
@@ -499,6 +506,7 @@ impl App {
             match self.joining.take().map(std::thread::JoinHandle::join) {
                 Some(Ok(Ok((session, _)))) if self.live.is_some() => session.end(),
                 Some(Ok(Ok((session, script)))) => {
+                    self.saver.keep(Session { script: self.editor.script.clone(), path: self.path.clone(), dirty: self.dirty() });
                     let own = std::mem::replace(&mut self.editor, Editor::new(script));
                     self.pages.layout.invalidate();
                     self.own_draft = Some((own, self.path.take(), self.saved));
@@ -1157,7 +1165,11 @@ impl App {
             let scene = scenes.iter().rev().find(|scene| scene.index <= self.editor.caret.block);
             ui.weak(scene.map_or("No scene".to_string(), |scene| format!("Scene {} · {}", scene.number, scene.title)));
             ui.weak(format!("Page {} of {}", self.pages.layout.page_of(self.editor.caret.block), self.pages.layout.pagination.pages.len()));
-            ui.weak(format!("{} · {}", counted(script.word_count(), "word"), counted(scenes.len(), "scene")));
+            let key = (self.editor.serial, self.editor.revision);
+            if self.words.0 != key {
+                self.words = (key, script.word_count());
+            }
+            ui.weak(format!("{} · {}", counted(self.words.1, "word"), counted(scenes.len(), "scene")));
             if let Some((end, start, _)) = self.sprint {
                 let now = ui.input(|input| input.time);
                 ui.label(format!("Sprint {} · {}", clock(end - now), counted(self.editor.script.word_count().saturating_sub(start), "word")));
@@ -2464,15 +2476,27 @@ impl App {
         files::snapshot(&self.editor.script, &self.version_key());
     }
 
-    fn store(&mut self) {
+    fn store(&mut self, now: f64, context: &egui::Context) {
         if self.guest() {
             return;
         }
-        if self.stored == Some(self.editor.revision) {
+        let key = (self.editor.serial, self.editor.revision);
+        if self.stored == Some(key) {
             return;
         }
-        self.stored = Some(self.editor.revision);
-        Session { script: self.editor.script.clone(), path: self.path.clone(), dirty: self.dirty() }.save();
+        // The draft goes to disk a second after a change, at most once a second while typing goes on.
+        match self.store_due {
+            None => {
+                self.store_due = Some(now + DRAFT_DELAY);
+                context.request_repaint_after_secs(DRAFT_DELAY as f32);
+            }
+            Some(due) if now >= due => {
+                self.store_due = None;
+                self.stored = Some(key);
+                self.saver.keep(Session { script: self.editor.script.clone(), path: self.path.clone(), dirty: self.dirty() });
+            }
+            Some(_) => {}
+        }
     }
 }
 
@@ -2562,8 +2586,8 @@ impl eframe::App for App {
         self.find_window(ui);
         self.updates(ui);
         self.editor.track_revisions();
-        self.store();
         let now = ui.input(|input| input.time);
+        self.store(now, ui.ctx());
         self.keep_version(now, false);
         if self.settings != before {
             self.settings.save();
@@ -2580,7 +2604,7 @@ impl eframe::App for App {
             self.saved = saved;
         }
         self.keep_version(f64::MAX, true);
-        Session { script: self.editor.script.clone(), path: self.path.clone(), dirty: self.dirty() }.save();
+        self.saver.finish(Session { script: self.editor.script.clone(), path: self.path.clone(), dirty: self.dirty() });
         self.settings.save();
     }
 }
