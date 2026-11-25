@@ -132,8 +132,8 @@ Until Huddle has these, Slate's Huddle path can't sign in; the local network pat
 Same live server and messages as through Huddle; only the way in differs.
 
 - The host listens on port 7448 on all network addresses (Forge3D uses 7447, so both can host at once) and shows each address with a copy button.
-- Joining needs the eight-digit code, checked with a limit on wrong tries (five, then a pause that grows), as Forge3D does.
-- Traffic stays inside the office network and is not encrypted, as with Forge3D's local network hosting. Through Huddle, the connection to the server is encrypted (HTTPS), and the Huddle server relays the script between people.
+- Joining needs the eight-digit code, with a limit on wrong tries (five, then a pause that grows).
+- Traffic stays inside the office network and is encrypted. The session code never crosses the network: host and guest each turn it into the same key with a password exchange (SPAKE2), so someone listening learns nothing they could use to guess the code, and each wrong guess needs a fresh attempt that the host counts. Everything after the first exchange is sealed with that key (XChaCha20-Poly1305), numbered so a recorded request can't be replayed. Through Huddle, the connection to the server is encrypted (HTTPS), and the Huddle server relays the script between people.
 - No internet sharing (Forge3D's Cloudflare tunnel) is planned; Huddle covers people outside the office.
 
 ## How it would be built in Slate
