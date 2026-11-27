@@ -87,7 +87,7 @@ Each phase ends with its features covered by tests in the crate that owns them a
 
 ### Phase 8: Updates (done)
 - Done: Slate checks a signed `latest.json` on the Huddle server at launch and every three hours, offers Update Now, Later and Skip This Version, checks the download's checksum and runs the setup on Install and Restart. `build/publish-update.cjs` signs and publishes a release.
-- Done on a real machine (2026-11-25 and 2026-11-27): 1.2.0, 1.3.0 and 1.3.1 published to Huddle from the studio PC, and an installed copy updated itself to 1.3.0 and then 1.3.1 through Check for updates.
+- Done on a real machine (2026-11-25 to 2026-11-27): 1.2.0, 1.3.0, 1.3.1 and 1.4.0 published to Huddle from the studio PC, and an installed copy updated itself to 1.3.0 and then 1.3.1 through Check for updates.
 - Slate is for Windows only; macOS and Linux packages and code signing are not planned.
 
 ### Phase 9: Collaboration (large)
