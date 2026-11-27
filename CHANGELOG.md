@@ -2,6 +2,12 @@
 
 All notable changes to Slate are recorded here.
 
+## Unreleased
+
+### Fixed
+
+- Updating from a copy in the old install folder now removes that folder. In 1.3.1 it emptied the folder but left it behind, because the setup was still working inside it.
+
 ## 1.3.1 — 2026-11-27
 
 ### Changed

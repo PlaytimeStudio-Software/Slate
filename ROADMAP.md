@@ -109,7 +109,7 @@ Slate is built and tested on Linux. On Windows it has been installed, started an
 | First run | Splash, Open and Save dialogs, New and Open asking before unsaved work is dropped |
 | Printing | File > Print opens the PDF in the PC's PDF viewer |
 | Read aloud | Voices listed in Tools > Characters; each character read in their voice; no console window flashes |
-| Updates (done) | An installed copy offered 1.3.0, downloaded it, and Install and Restart finished on 1.3.0; the same copy then updated to 1.3.1 |
+| Updates (done) | An installed copy offered 1.3.0, downloaded it, and Install and Restart finished on 1.3.0; the same copy then updated to 1.3.1 and moved to `Program Files\Playtime Studio\Slate`; the old folder was emptied but left behind, fixed for the next release |
 | Live session | Two PCs, both on 1.3.0 or later (earlier versions can't join an encrypted session): firewall prompt, join with address and code, typing on both, chat, Guests can only watch, pulling the network cable for a few seconds, Leave |
 | Typing in Chinese or Japanese | Text composed with the Windows input method lands in the page |
 | Error log | Help > Error log folder opens, and `errors.log` records a failed update check |

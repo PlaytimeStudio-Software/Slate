@@ -222,7 +222,9 @@ Section "Install"
     Delete "$UserDir\Uninstall.exe"
     RMDir "$UserDir"
   ${EndIf}
+  SetOutPath "$INSTDIR"
   ; Copies from before 1.3.1 sit directly in Program Files; they move under the Playtime Studio folder.
+  ; This runs after SetOutPath because the setup starts inside the old folder when Slate launches it, and Windows will not remove a folder a process is working in.
   ${If} $OldDir != ""
   ${AndIf} $OldDir != $INSTDIR
     Delete "$OldDir\Slate.exe"
@@ -231,7 +233,6 @@ Section "Install"
     Delete "$OldDir\Uninstall.exe"
     RMDir "$OldDir"
   ${EndIf}
-  SetOutPath "$INSTDIR"
   File "/oname=Slate.exe" "${EXE}"
   File "license.txt"
   Delete "$INSTDIR\icon.ico"
