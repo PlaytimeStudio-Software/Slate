@@ -80,13 +80,16 @@ impl App {
         if dialog(ui.ctx(), modal_window(if printing { "Print" } else { "Export PDF" }), if printing { "Print" } else { "Export PDF" }, |ui| {
             ui.set_width(400.0);
             egui::Grid::new("pdf").num_columns(2).spacing([10.0, 8.0]).show(ui, |ui| {
-                ui.label("Pages");
-                ui.horizontal(|ui| {
-                    ui.add(egui::DragValue::new(&mut self.pdf.first_page).range(0..=999).prefix("from "));
-                    ui.add(egui::DragValue::new(&mut self.pdf.last_page).range(0..=999).prefix("to "));
-                    ui.weak("0 means all");
-                });
-                ui.end_row();
+                // When printing, the Windows print dialog that opens next asks which pages.
+                if !printing {
+                    ui.label("Pages");
+                    ui.horizontal(|ui| {
+                        ui.add(egui::DragValue::new(&mut self.pdf.first_page).range(0..=999).prefix("from "));
+                        ui.add(egui::DragValue::new(&mut self.pdf.last_page).range(0..=999).prefix("to "));
+                        ui.weak("0 means all");
+                    });
+                    ui.end_row();
+                }
                 let label = ui.label("Watermark");
                 ui.add(egui::TextEdit::singleline(&mut self.pdf.watermark).desired_width(240.0)).labelled_by(label.id);
                 ui.end_row();
@@ -114,8 +117,10 @@ impl App {
         if go {
             *next = Some((Modal::None, None));
             if printing {
-                if let Err(error) = files::print(&self.editor.script, &self.pdf) {
-                    self.say(ui, format!("Could not open the PDF for printing: {error}"));
+                match printer::print(&self.editor.script, &self.pdf) {
+                    Ok(true) => self.say(ui, "Sent to the printer."),
+                    Ok(false) => {}
+                    Err(error) => self.say(ui, format!("Could not print: {error}")),
                 }
             } else if let Some(path) = files::pick_save(&self.editor.script.title, "PDF", "pdf") {
                 match std::fs::write(&path, slate_core::pdf::export_with(&self.editor.script, &self.pdf)) {

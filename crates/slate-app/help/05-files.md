@@ -16,7 +16,7 @@ Slate reads and writes Final Draft files, including revision marks and revision 
 
 ## Printing
 
-**File > Print** makes a PDF with the options you choose and opens it in your PDF viewer, where you print it.
+**File > Print** asks for the watermark, header, footer and the other options, then opens the Windows print dialog to choose the printer, the pages and the number of copies, and prints straight to the printer. The pages come out exactly as in a PDF export. To print from a PDF viewer instead, export a PDF.
 
 ## Page setup and title page
 

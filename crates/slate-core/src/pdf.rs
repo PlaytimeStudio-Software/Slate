@@ -26,28 +26,52 @@ fn text_at(stream: &mut Vec<u8>, font: usize, x: f32, y: f32, text: &str) {
     stream.extend(b") Tj ET\n");
 }
 
-fn centered(stream: &mut Vec<u8>, font: usize, y: f32, text: &str) {
-    text_at(stream, font, LEFT + 216.0 - text.chars().count() as f32 * COLUMN / 2.0, y, text);
+/// One step in drawing a page, in points from the page's lower left corner, so the same pages can go to a PDF or to a printer.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Draw {
+    /// A filled rectangle with its lower left corner at `x`, `y`.
+    Fill { x: f32, y: f32, width: f32, height: f32, color: [u8; 3] },
+    /// Courier text at 12 points with its baseline starting at `x`, `y`. `font` is 0 regular, 1 bold, 2 italic, 3 bold italic.
+    Text { font: usize, x: f32, y: f32, text: String },
+    /// A thin rule under or through text.
+    Rule { from: f32, to: f32, y: f32 },
+    /// Large, pale, bold text across the page at 45 degrees, starting at `x`, `y`.
+    Watermark { x: f32, y: f32, text: String },
 }
 
-fn title_stream(script: &Script, page: &TitlePage, height: f32) -> Vec<u8> {
-    let mut stream = Vec::new();
+/// The pages of a script as drawing steps, and their size in points.
+pub struct Sheets {
+    pub width: f32,
+    pub height: f32,
+    pub pages: Vec<Vec<Draw>>,
+}
+
+fn text(draws: &mut Vec<Draw>, font: usize, x: f32, y: f32, text: &str) {
+    draws.push(Draw::Text { font, x, y, text: text.to_string() });
+}
+
+fn centered(draws: &mut Vec<Draw>, font: usize, y: f32, line: &str) {
+    text(draws, font, LEFT + 216.0 - line.chars().count() as f32 * COLUMN / 2.0, y, line);
+}
+
+fn title_sheet(script: &Script, page: &TitlePage, height: f32) -> Vec<Draw> {
+    let mut draws = Vec::new();
     let mut y = height - 252.0;
-    centered(&mut stream, 1, y, &script.title.to_uppercase());
+    centered(&mut draws, 1, y, &script.title.to_uppercase());
     y -= 36.0;
     let credit = if page.credit.is_empty() && !page.author.is_empty() { "Written by" } else { &page.credit };
     for line in [credit, &page.author].into_iter().chain(page.source.split('\n')) {
         if !line.trim().is_empty() {
-            centered(&mut stream, 0, y, line);
+            centered(&mut draws, 0, y, line);
             y -= 24.0;
         }
     }
     let draft = if page.draft_date.is_empty() { String::new() } else { format!("Draft date: {}", page.draft_date) };
     let details: Vec<&str> = page.contact.split('\n').chain([draft.as_str()]).filter(|line| !line.trim().is_empty()).collect();
     for (row, line) in details.iter().enumerate() {
-        text_at(&mut stream, 0, LEFT, 72.0 + (details.len() - 1 - row) as f32 * 12.0, line);
+        text(&mut draws, 0, LEFT, 72.0 + (details.len() - 1 - row) as f32 * 12.0, line);
     }
-    stream
+    draws
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -76,15 +100,15 @@ fn escape_into(stream: &mut Vec<u8>, text: &str) {
     }
 }
 
-pub fn export_with(script: &Script, options: &Options) -> Vec<u8> {
+pub fn sheets(script: &Script, options: &Options) -> Sheets {
     let marked_up = options.deleted_text.then(|| crate::production::with_deletions(script, true).0);
     let script = marked_up.as_ref().unwrap_or(script);
     let (width, height) = script.options.page.inches();
     let (width, height) = (width * 72.0, height * 72.0);
     let first_baseline = height - 81.5;
-    let mut streams: Vec<Vec<u8>> = Vec::new();
+    let mut pages = Vec::new();
     if let (Some(page), true) = (&script.title_page, options.title_page) {
-        streams.push(title_stream(script, page, height));
+        pages.push(title_sheet(script, page, height));
     }
     let latest = script.revisions.len().checked_sub(1);
     for (position, page) in paginate(script, false).pages.iter().enumerate() {
@@ -92,16 +116,14 @@ pub fn export_with(script: &Script, options: &Options) -> Vec<u8> {
         if (options.first_page > 0 && number < options.first_page) || (options.last_page > 0 && number > options.last_page) {
             continue;
         }
-        let mut stream = Vec::new();
+        let mut draws = Vec::new();
         let revised = latest.filter(|latest| page.entries.iter().any(|entry| (0..entry.lines.len()).any(|line| entry.revision(line) == Some(*latest))));
         if let (Some(set), true) = (revised, options.revision_colors) {
-            let [red, green, blue] = crate::production::PAPER[script.revisions[set].color % crate::production::PAPER.len()];
-            stream.extend(format!("{:.3} {:.3} {:.3} rg 0 0 {width:.0} {height:.0} re f 0 g\n", f32::from(red) / 255.0, f32::from(green) / 255.0, f32::from(blue) / 255.0).bytes());
+            let color = crate::production::PAPER[script.revisions[set].color % crate::production::PAPER.len()];
+            draws.push(Draw::Fill { x: 0.0, y: 0.0, width, height, color });
         }
         if !options.watermark.is_empty() {
-            stream.extend(format!("BT /F2 64 Tf 0.85 g 0.7071 0.7071 -0.7071 0.7071 {:.1} {:.1} Tm (", width * 0.18, height * 0.3).bytes());
-            escape_into(&mut stream, &options.watermark);
-            stream.extend(b") Tj ET 0 g\n");
+            draws.push(Draw::Watermark { x: width * 0.18, y: height * 0.3, text: options.watermark.clone() });
         }
         let mut header = options.header.clone();
         if let Some(set) = revised {
@@ -110,14 +132,14 @@ pub fn export_with(script: &Script, options: &Options) -> Vec<u8> {
             header = [header, note].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("  ");
         }
         if !header.is_empty() {
-            text_at(&mut stream, 0, LEFT, height - 42.0, &header);
+            text(&mut draws, 0, LEFT, height - 42.0, &header);
         }
         if !options.footer.is_empty() {
-            text_at(&mut stream, 0, LEFT, 36.0, &options.footer);
+            text(&mut draws, 0, LEFT, 36.0, &options.footer);
         }
         if position > 0 {
             let label = format!("{}.", page.number);
-            text_at(&mut stream, 0, LEFT + 432.0 - label.chars().count() as f32 * COLUMN, height - 42.0, &label);
+            text(&mut draws, 0, LEFT + 432.0 - label.chars().count() as f32 * COLUMN, height - 42.0, &label);
         }
         for entry in &page.entries {
             for (offset, line) in entry.lines.iter().enumerate() {
@@ -131,30 +153,53 @@ pub fn export_with(script: &Script, options: &Options) -> Vec<u8> {
                     let end = (start..characters.len()).find(|at| styles.get(*at).copied().unwrap_or_default() != style).unwrap_or(characters.len());
                     let (left, right) = (x + start as f32 * COLUMN, x + end as f32 * COLUMN);
                     if style.highlight {
-                        stream.extend(format!("1 0.93 0.45 rg {left:.2} {:.2} {:.2} 12 re f 0 g\n", y - 3.0, right - left).bytes());
+                        draws.push(Draw::Fill { x: left, y: y - 3.0, width: right - left, height: 12.0, color: [0xff, 0xed, 0x73] });
                     }
-                    let text: String = characters[start..end].iter().collect();
-                    text_at(&mut stream, usize::from(style.bold) + 2 * usize::from(style.italic), left, y, &text);
+                    text(&mut draws, usize::from(style.bold) + 2 * usize::from(style.italic), left, y, &characters[start..end].iter().collect::<String>());
                     for (on, lift) in [(style.underline, -1.5), (style.strike, 3.5)] {
                         if on {
-                            stream.extend(format!("0.6 w {left:.2} {:.2} m {right:.2} {:.2} l S\n", y + lift, y + lift).bytes());
+                            draws.push(Draw::Rule { from: left, to: right, y: y + lift });
                         }
                     }
                     start = end;
                 }
                 if let (0, Some(number)) = (offset, &entry.number) {
-                    text_at(&mut stream, 0, LEFT - 5.0 * COLUMN, y, number);
-                    text_at(&mut stream, 0, LEFT + 61.0 * COLUMN, y, number);
+                    text(&mut draws, 0, LEFT - 5.0 * COLUMN, y, number);
+                    text(&mut draws, 0, LEFT + 61.0 * COLUMN, y, number);
                 }
                 if entry.revision(offset).is_some() {
-                    text_at(&mut stream, 0, LEFT + 64.0 * COLUMN, y, "*");
+                    text(&mut draws, 0, LEFT + 64.0 * COLUMN, y, "*");
                 }
             }
         }
-        streams.push(stream);
+        pages.push(draws);
     }
+    Sheets { width, height, pages }
+}
 
-    document(&streams, width, height)
+fn stream(draws: &[Draw]) -> Vec<u8> {
+    let mut stream = Vec::new();
+    for draw in draws {
+        match draw {
+            Draw::Fill { x, y, width, height, color: [red, green, blue] } => {
+                stream.extend(format!("{:.3} {:.3} {:.3} rg {x:.2} {y:.2} {width:.2} {height:.2} re f 0 g\n", f32::from(*red) / 255.0, f32::from(*green) / 255.0, f32::from(*blue) / 255.0).bytes());
+            }
+            Draw::Text { font, x, y, text } => text_at(&mut stream, *font, *x, *y, text),
+            Draw::Rule { from, to, y } => stream.extend(format!("0.6 w {from:.2} {y:.2} m {to:.2} {y:.2} l S\n").bytes()),
+            Draw::Watermark { x, y, text } => {
+                stream.extend(format!("BT /F2 64 Tf 0.85 g 0.7071 0.7071 -0.7071 0.7071 {x:.1} {y:.1} Tm (").bytes());
+                escape_into(&mut stream, text);
+                stream.extend(b") Tj ET 0 g\n");
+            }
+        }
+    }
+    stream
+}
+
+pub fn export_with(script: &Script, options: &Options) -> Vec<u8> {
+    let sheets = sheets(script, options);
+    let streams: Vec<Vec<u8>> = sheets.pages.iter().map(|draws| stream(draws)).collect();
+    document(&streams, sheets.width, sheets.height)
 }
 
 fn document(streams: &[Vec<u8>], width: f32, height: f32) -> Vec<u8> {

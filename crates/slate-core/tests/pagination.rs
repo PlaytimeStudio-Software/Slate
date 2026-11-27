@@ -215,6 +215,22 @@ fn a_review_pdf_can_include_deleted_text_and_locked_pages_follow_it() {
     let plain = pdf::export_with(&script, &pdf::Options::default());
     let marked = pdf::export_with(&script, &pdf::Options { deleted_text: true, ..pdf::Options::default() });
     assert!(marked.len() > plain.len());
+    let rules = |options: &pdf::Options| pdf::sheets(&script, options).pages.iter().flatten().filter(|draw| matches!(draw, pdf::Draw::Rule { .. })).count();
+    assert_eq!((rules(&pdf::Options::default()), rules(&pdf::Options { deleted_text: true, ..pdf::Options::default() })), (0, 2));
+}
+
+#[test]
+fn printed_sheets_carry_the_title_page_watermark_and_page_range() {
+    let blocks: Vec<Block> = (0..120).map(|index| Block::new(ACTION, &format!("Line {index} of the long walk."))).collect();
+    let script = Script { title: "Long Walk".into(), blocks, title_page: Some(TitlePage { author: "Ann Lee".into(), ..TitlePage::default() }), ..Script::default() };
+    let all = pdf::sheets(&script, &pdf::Options { title_page: true, watermark: "DRAFT".into(), ..pdf::Options::default() });
+    let text = |page: &[pdf::Draw]| page.iter().filter_map(|draw| if let pdf::Draw::Text { text, .. } = draw { Some(text.clone()) } else { None }).collect::<Vec<_>>();
+    assert!(text(&all.pages[0]).contains(&"LONG WALK".to_string()));
+    assert!(all.pages.len() > 3 && all.pages[1..].iter().all(|page| page.iter().any(|draw| matches!(draw, pdf::Draw::Watermark { text, .. } if text == "DRAFT"))));
+    let some = pdf::sheets(&script, &pdf::Options { first_page: 2, last_page: 3, ..pdf::Options::default() });
+    assert_eq!(some.pages.len(), 2);
+    assert!(text(&some.pages[0]).contains(&"2.".to_string()));
+    assert_eq!((some.width, some.height), (612.0, 792.0));
 }
 
 #[test]

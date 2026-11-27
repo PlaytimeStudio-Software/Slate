@@ -231,10 +231,6 @@ pub fn age(seconds: u64) -> String {
     format!("{amount} {unit}{} ago", if amount == 1 { "" } else { "s" })
 }
 
-pub fn print(script: &Script, options: &pdf::Options) -> Result<(), String> {
-    open_pdf(&format!("{} (print)", script.title), &pdf::export_with(script, options))
-}
-
 pub fn open_pdf(name: &str, bytes: &[u8]) -> Result<(), String> {
     let path = std::env::temp_dir().join(format!("{}.pdf", file_name(name)));
     fs::write(&path, bytes).map_err(|error| error.to_string())?;

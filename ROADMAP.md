@@ -107,7 +107,7 @@ Slate is built and tested on Linux. On Windows it has been installed, started an
 |---|---|
 | Setup | Installs for one user and for everyone; upgrades 1.1.0 in place; shortcuts and `.slate` files open Slate |
 | First run | Splash, Open and Save dialogs, New and Open asking before unsaved work is dropped |
-| Printing | File > Print opens the PDF in the PC's PDF viewer |
+| Printing | File > Print opens the Windows print dialog; a printed page matches the exported PDF (fonts, margins, scene numbers, watermark, revision colors); Cancel prints nothing |
 | Read aloud | Voices listed in Tools > Characters; each character read in their voice; no console window flashes |
 | Updates (done) | An installed copy offered 1.3.0, downloaded it, and Install and Restart finished on 1.3.0; the same copy then updated to 1.3.1 and moved to `Program Files\Playtime Studio\Slate`; the old folder was emptied but left behind, fixed for the next release |
 | Live session | Two PCs, both on 1.3.0 or later (earlier versions can't join an encrypted session): firewall prompt, join with address and code, typing on both, chat, Guests can only watch, pulling the network cable for a few seconds, Leave, and the host pressing Leave with two guests in (the first guest takes over; allow the firewall prompt on that PC) |
@@ -134,7 +134,6 @@ Whatever this turns up is fixed before anything else in this plan.
 |---|---|---|---|
 | Sessions through Huddle | Co-writers outside the office | large | Huddle needs the sign-in endpoints listed in `docs/COLLABORATION.md` |
 | Final Draft script notes, tags and locked pages | They are dropped on import and export | medium | a sample `.fdx` from Final Draft that contains them |
-| Print straight to a printer | Printing goes through a PDF viewer, an extra step | medium | a Windows PC to build and test it against; it uses the Windows printing system |
 | More spelling dictionaries | English (US) only | small each | a choice of languages; each dictionary adds a few megabytes to the setup |
 | Run the tests on every push | GitHub Actions is unavailable, so the tests run only when a session or a person runs them | small | a machine to run them on |
 

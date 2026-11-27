@@ -14,7 +14,7 @@
 
 - **New**, **Open**, **Save**, **Save as**.
 - **Final Draft**, **Fountain**, **Plain text**, **Rich text**, **PDF**: export the script in that format.
-- **Print**: makes a PDF with your print options and opens it to print.
+- **Print**: asks for your print options, then opens the Windows print dialog and prints straight to the printer.
 - **Live session**: host this script for co-writers on the network, or join someone else's.
 - **Title page**: credit, author, source, draft date and contact details.
 - **Page setup**: paper size, and screenplay, multicam or stage play layout.

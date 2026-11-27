@@ -7,6 +7,7 @@ mod icons;
 mod live;
 mod log;
 mod panels;
+mod printer;
 mod ribbon;
 mod speech;
 mod spelling;
@@ -202,15 +203,17 @@ fn rgb(hex: u32) -> Color32 {
     Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
 }
 
+/// Courier Prime in its four styles, in the order regular, bold, italic, bold italic.
+const SCRIPT_FONTS: [(&str, &[u8]); 4] = [
+    ("script", include_bytes!("../assets/CourierPrime-Regular.ttf")),
+    ("script-bold", include_bytes!("../assets/CourierPrime-Bold.ttf")),
+    ("script-italic", include_bytes!("../assets/CourierPrime-Italic.ttf")),
+    ("script-bold-italic", include_bytes!("../assets/CourierPrime-BoldItalic.ttf")),
+];
+
 fn fonts(system: &std::path::Path) -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
-    let faces: [(&str, &[u8]); 4] = [
-        ("script", include_bytes!("../assets/CourierPrime-Regular.ttf")),
-        ("script-bold", include_bytes!("../assets/CourierPrime-Bold.ttf")),
-        ("script-italic", include_bytes!("../assets/CourierPrime-Italic.ttf")),
-        ("script-bold-italic", include_bytes!("../assets/CourierPrime-BoldItalic.ttf")),
-    ];
-    for (name, bytes) in faces {
+    for (name, bytes) in SCRIPT_FONTS {
         fonts.font_data.insert(name.to_string(), Arc::new(FontData::from_static(bytes)));
         fonts.families.insert(FontFamily::Name(name.into()), vec![name.to_string(), "Hack".to_string()]);
     }
