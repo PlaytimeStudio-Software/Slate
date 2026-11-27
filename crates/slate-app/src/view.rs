@@ -542,10 +542,11 @@ impl PageView {
             let context = self.context.clone();
             let spelling_on = self.spelling;
             let known: Vec<String> = editor.script.dictionary.iter().chain(&self.words).cloned().collect();
-            let wrong = context.as_ref().filter(|_| spelling_on).is_some_and(|(_, _, word)| self.speller.wrong(word, &known));
+            let language = editor.script.options.language.clone();
+            let wrong = context.as_ref().filter(|_| spelling_on).is_some_and(|(_, _, word)| self.speller.wrong(word, &known, &language));
             response.context_menu(|ui| {
                 if let (true, false, Some((from, to, word))) = (wrong, self.read_only, &context) {
-                    let found = Speller::suggestions(word);
+                    let found = Speller::suggestions(word, &language);
                     for suggestion in &found {
                         if ui.button(suggestion).clicked() {
                             editor.select(*from, *to);
@@ -618,7 +619,8 @@ impl PageView {
                     painter.text(rect.min + Vec2::new(LEFT_MARGIN + 6.0, 0.5) * inch, Align2::RIGHT_TOP, label, FontId::new(font_size, family(&Style::default())), palette.ink);
                 }
             }
-            let spell = self.spelling && Speller::ready();
+            let language = editor.script.options.language.clone();
+            let spell = self.spelling && Speller::ready(&language);
             for line in &self.layout.lines {
                 let at = origin(line.page) + Vec2::new(line.column as f32 * cell.x, line.row as f32 * cell.y);
                 let characters: Vec<char> = line.text.chars().collect();
@@ -672,7 +674,7 @@ impl PageView {
                             continue;
                         }
                         let word: String = block.text.chars().skip(line.offsets[from]).take(to - from).collect();
-                        if word.chars().count() == to - from && self.speller.wrong(&word, &known) {
+                        if word.chars().count() == to - from && self.speller.wrong(&word, &known, &language) {
                             let (left, right) = (at.x + from as f32 * cell.x, at.x + to as f32 * cell.x);
                             let y = rect.bottom() - 0.5;
                             let points: Vec<Pos2> = (0..=((right - left) / 2.0) as usize).map(|step| Pos2::new(left + step as f32 * 2.0, y + if step % 2 == 0 { 0.0 } else { 1.6 })).collect();

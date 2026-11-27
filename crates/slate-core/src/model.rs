@@ -384,11 +384,13 @@ pub struct ScriptOptions {
     pub scene_numbers: bool,
     pub scenes_locked: bool,
     pub marking: Option<usize>,
+    /// The spelling dictionary, such as "fr"; empty means English (US).
+    pub language: String,
 }
 
 impl Default for ScriptOptions {
     fn default() -> Self {
-        Self { auto_contd: true, page: PageSize::Letter, format: Format::Screenplay, scene_numbers: false, scenes_locked: false, marking: None }
+        Self { auto_contd: true, page: PageSize::Letter, format: Format::Screenplay, scene_numbers: false, scenes_locked: false, marking: None, language: String::new() }
     }
 }
 

@@ -1,11 +1,49 @@
 use spellbook::Dictionary;
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
-static DICTIONARY: OnceLock<Dictionary> = OnceLock::new();
+/// The spelling languages, as stored in a script and as shown. English (US) is built in; the rest are files in the `dictionaries` folder beside Slate.
+pub const LANGUAGES: [(&str, &str); 6] = [("", "English (US)"), ("en_GB", "English (UK)"), ("es", "Spanish"), ("fr", "French"), ("de", "German"), ("tl", "Tagalog")];
+
+/// Each language once asked for: `None` while it loads, or for good if it could not be read.
+static DICTIONARIES: Mutex<Option<HashMap<String, Option<Arc<Dictionary>>>>> = Mutex::new(None);
+
+fn folder() -> PathBuf {
+    let beside = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|parent| parent.join("dictionaries")));
+    beside.filter(|folder| folder.is_dir()).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("dictionaries"))
+}
+
+fn read(language: &str) -> Result<Dictionary, String> {
+    if language.is_empty() {
+        return Dictionary::new(include_str!("../assets/en_US.aff"), include_str!("../assets/en_US.dic")).map_err(|error| error.to_string());
+    }
+    let file = |extension: &str| std::fs::read_to_string(folder().join(format!("{language}.{extension}"))).map_err(|error| format!("{language}.{extension}: {error}"));
+    Dictionary::new(&file("aff")?, &file("dic")?).map_err(|error| format!("{language}: {error}"))
+}
+
+/// The dictionary for `language`, or `None` while it loads in the background.
+pub fn dictionary(language: &str) -> Option<Arc<Dictionary>> {
+    let mut all = DICTIONARIES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let all = all.get_or_insert_with(HashMap::new);
+    if let Some(found) = all.get(language) {
+        return found.clone();
+    }
+    all.insert(language.to_string(), None);
+    let language = language.to_string();
+    std::thread::spawn(move || match read(&language) {
+        Ok(dictionary) => {
+            if let Some(all) = DICTIONARIES.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_mut() {
+                all.insert(language, Some(Arc::new(dictionary)));
+            }
+        }
+        Err(error) => crate::log::error(&format!("Spelling dictionary: {error}")),
+    });
+    None
+}
 
 pub fn load_in_background() {
-    std::thread::spawn(|| DICTIONARY.get_or_init(|| Dictionary::new(include_str!("../assets/en_US.aff"), include_str!("../assets/en_US.dic")).expect("the bundled dictionary parses")));
+    dictionary("");
 }
 
 fn word_character(character: char) -> bool {
@@ -44,17 +82,19 @@ pub fn words(text: &str) -> Vec<(usize, usize)> {
 pub struct Speller {
     known: HashMap<String, bool>,
     extra: Vec<String>,
+    language: String,
 }
 
 impl Speller {
-    pub fn ready() -> bool {
-        DICTIONARY.get().is_some()
+    pub fn ready(language: &str) -> bool {
+        dictionary(language).is_some()
     }
 
-    pub fn wrong(&mut self, word: &str, extra: &[String]) -> bool {
-        let Some(dictionary) = DICTIONARY.get() else { return false };
-        if extra != self.extra.as_slice() {
+    pub fn wrong(&mut self, word: &str, extra: &[String], language: &str) -> bool {
+        let Some(dictionary) = dictionary(language) else { return false };
+        if extra != self.extra.as_slice() || language != self.language {
             self.extra = extra.to_vec();
+            self.language = language.to_string();
             self.known.clear();
         }
         let plain = word.replace('’', "'");
@@ -71,8 +111,8 @@ impl Speller {
         !ok
     }
 
-    pub fn suggestions(word: &str) -> Vec<String> {
-        let Some(dictionary) = DICTIONARY.get() else { return Vec::new() };
+    pub fn suggestions(word: &str, language: &str) -> Vec<String> {
+        let Some(dictionary) = dictionary(language) else { return Vec::new() };
         let mut found = Vec::new();
         dictionary.suggest(&word.replace('’', "'"), &mut found);
         found.truncate(6);
@@ -94,14 +134,30 @@ mod tests {
     #[test]
     fn misspellings_are_found_and_capitals_and_added_words_are_left_alone() {
         load_in_background();
-        while !Speller::ready() {
+        while !Speller::ready("") {
             std::thread::yield_now();
         }
         let mut speller = Speller::default();
-        assert!(!speller.wrong("lighthouse", &[]));
-        assert!(speller.wrong("lighthoose", &[]));
-        assert!(!speller.wrong("ELLIS", &[]));
-        assert!(!speller.wrong("Morrow", &["Morrow".to_string()]));
-        assert!(Speller::suggestions("lighthoose").contains(&"lighthouse".to_string()));
+        assert!(!speller.wrong("lighthouse", &[], ""));
+        assert!(speller.wrong("lighthoose", &[], ""));
+        assert!(!speller.wrong("ELLIS", &[], ""));
+        assert!(!speller.wrong("Morrow", &["Morrow".to_string()], ""));
+        assert!(Speller::suggestions("lighthoose", "").contains(&"lighthouse".to_string()));
+    }
+
+    #[test]
+    fn every_language_loads_and_knows_its_own_words() {
+        let samples = [("en_GB", "colour", "color"), ("es", "corazón", "corazon"), ("fr", "château", "chateau"), ("de", "Straße", "Strase"), ("tl", "salamat", "salamt")];
+        let started = std::time::Instant::now();
+        while !samples.iter().all(|(language, _, _)| Speller::ready(language)) {
+            assert!(started.elapsed() < std::time::Duration::from_secs(60), "a dictionary did not load");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let mut speller = Speller::default();
+        for (language, right, wrong) in samples {
+            assert!(!speller.wrong(right, &[], language), "{language} {right}");
+            assert!(speller.wrong(wrong, &[], language), "{language} {wrong}");
+        }
+        assert!(!speller.wrong("colour", &[], "en_GB") && speller.wrong("colour", &[], ""));
     }
 }

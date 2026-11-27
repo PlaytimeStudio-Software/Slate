@@ -61,6 +61,7 @@ const SHORTCUTS: [(&str, &str); 23] = [
 
 #[derive(Clone)]
 enum Action {
+    Language(&'static str),
     New,
     Open,
     Save,
@@ -733,7 +734,7 @@ impl App {
         let Some((image, started)) = &mut self.splash else { return };
         let started = *started.get_or_insert(now);
         let elapsed = now - started;
-        let ready = spelling::Speller::ready();
+        let ready = spelling::Speller::ready("");
         let rect = ui.max_rect();
         let painter = ui.painter();
         painter.image(image.id(), rect, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::Pos2::new(1.0, 1.0)), Color32::WHITE);

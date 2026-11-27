@@ -56,6 +56,7 @@
 ## Tools
 
 - **Spelling**: turns the spelling check on or off.
+- **Language**: the spelling dictionary for this script.
 - **Find and replace**.
 - **Characters**: rename a character everywhere, color their cues, choose their read-aloud voice.
 - **Statistics**.

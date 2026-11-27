@@ -109,6 +109,7 @@ impl App {
             Action::Notes => self.settings.notes = !self.settings.notes,
             Action::Dark => self.settings.appearance = if self.dark(ui.ctx()) { Appearance::Light } else { Appearance::Dark },
             Action::Spelling => self.settings.spelling = !self.settings.spelling,
+            Action::Language(code) => self.editor.edit_script(|script| script.options.language = code.to_string()),
             Action::Focus => self.focus = !self.focus,
             Action::Mode(mode) => self.mode = mode,
             Action::Marking => {
@@ -260,6 +261,17 @@ impl App {
                     (Icon::Spelling, "Spelling", Action::Spelling, self.settings.spelling, true),
                     (Icon::Find, "Find and replace", Action::Find, self.finding, true),
                 ]));
+                group(ui, "Language", |ui| {
+                    let current = &self.editor.script.options.language;
+                    let shown = spelling::LANGUAGES.iter().find(|(code, _)| code == current).map_or("English (US)", |(_, name)| name);
+                    egui::ComboBox::from_id_salt("language").selected_text(shown).width(120.0).show_ui(ui, |ui| {
+                        for (code, name) in spelling::LANGUAGES {
+                            if ui.selectable_label(current == code, name).clicked() && current != code {
+                                chosen = Some(Action::Language(code));
+                            }
+                        }
+                    });
+                });
                 group(ui, "Script", |ui| pick(ui, &mut chosen, &[
                     (Icon::Characters, "Characters", Action::Show(Modal::Characters), false, true),
                     (Icon::Elements, "Statistics", Action::Show(Modal::Statistics), false, true),

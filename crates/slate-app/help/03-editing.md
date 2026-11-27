@@ -15,6 +15,8 @@
 
 Words Slate does not know are underlined. Right-click one for suggestions, to add it to this script's dictionary, or to add it to your own dictionary, which every script uses. **Tools > Spelling** turns the check on or off.
 
+**Tools > Language** chooses the dictionary for this script: English (US), English (UK), Spanish, French, German or Tagalog. The choice is saved with the script, so a French script stays French on every computer. Your own dictionary and the script's dictionary work in every language.
+
 ## Characters
 
 **Tools > Characters** lists every speaking character. Rename a character there to change every cue at once, give their cues a color, or choose the voice their dialogue is read in.

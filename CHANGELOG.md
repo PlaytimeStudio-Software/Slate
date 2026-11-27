@@ -6,6 +6,7 @@ All notable changes to Slate are recorded here.
 
 ### New
 
+- Spelling in English (UK), Spanish, French, German and Tagalog as well as English (US). Tools > Language chooses the dictionary, and the choice is saved with the script.
 - File > Print opens the Windows print dialog and prints straight to the printer, with the same pages as PDF export. It no longer goes through a PDF viewer.
 - When the host leaves a live session, the guest who has been in it longest takes over hosting, and everyone else reconnects to them without losing changes they hadn't sent yet. The session still ends for everyone when guests can only watch or the host is alone.
 

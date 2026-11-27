@@ -134,7 +134,6 @@ Whatever this turns up is fixed before anything else in this plan.
 |---|---|---|---|
 | Sessions through Huddle | Co-writers outside the office | large | Huddle needs the sign-in endpoints listed in `docs/COLLABORATION.md` |
 | Final Draft script notes, tags and locked pages | They are dropped on import and export | medium | a sample `.fdx` from Final Draft that contains them |
-| More spelling dictionaries | English (US) only | small each | a choice of languages; each dictionary adds a few megabytes to the setup |
 | Run the tests on every push | GitHub Actions is unavailable, so the tests run only when a session or a person runs them | small | a machine to run them on |
 
 ### Not planned

@@ -357,3 +357,15 @@ fn input_method_text_lands_on_the_page_except_for_guests_who_watch() {
     harness.run_steps(3);
     assert_eq!(harness.state().editor.script.blocks[0].text, "你好");
 }
+
+#[test]
+fn the_tools_tab_sets_the_script_language() {
+    let mut harness = slate();
+    tab(&mut harness, "Tools");
+    harness.get_by_role(Role::ComboBox).click();
+    harness.run_steps(3);
+    harness.get_by_label("French").click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().editor.script.options.language, "fr");
+    assert!(harness.state().dirty());
+}
