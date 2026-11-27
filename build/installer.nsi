@@ -8,6 +8,7 @@ Unicode true
 !ifndef EXE
   !define EXE "..\target\release\slate.exe"
 !endif
+!define COMPANY "Playtime Studio"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT}"
 
 Name "${PRODUCT}"
@@ -20,6 +21,10 @@ BrandingText "${PRODUCT} ${VERSION}  |  Playtime Studio  |  Proprietary and conf
 !include "nsDialogs.nsh"
 !insertmacro GetParameters
 !insertmacro GetOptions
+!insertmacro GetParent
+!insertmacro GetFileName
+!insertmacro un.GetParent
+!insertmacro un.GetFileName
 
 Var Mode
 Var Elevated
@@ -28,6 +33,7 @@ Var UserDir
 Var AllRadio
 Var UserRadio
 Var ExistingNote
+Var OldDir
 
 !define MUI_ICON "icon.ico"
 !define MUI_UNICON "icon.ico"
@@ -72,14 +78,20 @@ FunctionEnd
 Function ApplyMode
   ${If} $Mode == "all"
     SetShellVarContext all
-    StrCpy $INSTDIR "$PROGRAMFILES64\${PRODUCT}"
-    ${If} $MachineDir != ""
+    StrCpy $INSTDIR "$PROGRAMFILES64\${COMPANY}\${PRODUCT}"
+    StrCpy $OldDir ""
+    ${If} $MachineDir == "$PROGRAMFILES64\${PRODUCT}"
+      StrCpy $OldDir $MachineDir
+    ${ElseIf} $MachineDir != ""
       StrCpy $INSTDIR $MachineDir
     ${EndIf}
   ${Else}
     SetShellVarContext current
-    StrCpy $INSTDIR "$LOCALAPPDATA\Programs\${PRODUCT}"
-    ${If} $UserDir != ""
+    StrCpy $INSTDIR "$LOCALAPPDATA\Programs\${COMPANY}\${PRODUCT}"
+    StrCpy $OldDir ""
+    ${If} $UserDir == "$LOCALAPPDATA\Programs\${PRODUCT}"
+      StrCpy $OldDir $UserDir
+    ${ElseIf} $UserDir != ""
       StrCpy $INSTDIR $UserDir
     ${EndIf}
   ${EndIf}
@@ -210,6 +222,15 @@ Section "Install"
     Delete "$UserDir\Uninstall.exe"
     RMDir "$UserDir"
   ${EndIf}
+  ; Copies from before 1.3.1 sit directly in Program Files; they move under the Playtime Studio folder.
+  ${If} $OldDir != ""
+  ${AndIf} $OldDir != $INSTDIR
+    Delete "$OldDir\Slate.exe"
+    Delete "$OldDir\license.txt"
+    Delete "$OldDir\icon.ico"
+    Delete "$OldDir\Uninstall.exe"
+    RMDir "$OldDir"
+  ${EndIf}
   SetOutPath "$INSTDIR"
   File "/oname=Slate.exe" "${EXE}"
   File "license.txt"
@@ -269,6 +290,11 @@ Section "Uninstall"
   Delete "$INSTDIR\icon.ico"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
+  ${GetParent} "$INSTDIR" $0
+  ${GetFileName} $0 $1
+  ${If} $1 == "${COMPANY}"
+    RMDir $0
+  ${EndIf}
   Delete "$SMPROGRAMS\${PRODUCT}.lnk"
   Delete "$DESKTOP\${PRODUCT}.lnk"
   DeleteRegKey SHCTX "${UNINSTALL_KEY}"

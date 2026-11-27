@@ -4,6 +4,10 @@ All notable changes to Slate are recorded here.
 
 ## 1.3.1 — 2026-11-27
 
+### Changed
+
+- Slate now installs into the Playtime Studio folder: `C:\Program Files\Playtime Studio\Slate`, or `%LOCALAPPDATA%\Programs\Playtime Studio\Slate` when installed only for you. A copy in the old folder moves there when it updates. A folder you chose yourself stays where it is.
+
 ### Faster
 
 - Typing on a long script lays out only the pages after the change and redraws only the pages that moved: about 1 ms per keystroke on a 200-page script, down from about 4.4 ms.
