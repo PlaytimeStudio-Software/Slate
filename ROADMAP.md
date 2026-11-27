@@ -109,7 +109,7 @@ Slate is built and tested on Linux. On Windows it has been installed, started an
 | First run | Splash, Open and Save dialogs, New and Open asking before unsaved work is dropped |
 | Printing | File > Print opens the Windows print dialog; a printed page matches the exported PDF (fonts, margins, scene numbers, watermark, revision colors); Cancel prints nothing |
 | Read aloud | Voices listed in Tools > Characters; each character read in their voice; no console window flashes |
-| Updates (done) | An installed copy offered 1.3.0, downloaded it, and Install and Restart finished on 1.3.0; the same copy then updated to 1.3.1 and moved to `Program Files\Playtime Studio\Slate`; the old folder was emptied but left behind, fixed for the next release |
+| Updates (done) | An installed copy offered 1.3.0, downloaded it, and Install and Restart finished on 1.3.0; the same copy then updated to 1.3.1 and moved to `Program Files\Playtime Studio\Slate`; the old folder was emptied but left behind, fixed in 1.4.0 |
 | Live session | Two PCs, both on 1.3.0 or later (earlier versions can't join an encrypted session): firewall prompt, join with address and code, typing on both, chat, Guests can only watch, pulling the network cable for a few seconds, Leave, and the host pressing Leave with two guests in (the first guest takes over; allow the firewall prompt on that PC) |
 | Typing in Chinese or Japanese | Text composed with the Windows input method lands in the page |
 | Error log | Help > Error log folder opens, and `errors.log` records a failed update check |
@@ -127,6 +127,13 @@ Whatever this turns up is fixed before anything else in this plan.
 
 - Speed: typing lays out only the pages after the change and redraws only the pages that moved, about 1 ms per keystroke on a 200-page script.
 - Code: each window is its own function, in `windows/app.rs`, `windows/writing.rs` and `windows/output.rs`; 19 tests drive the real window, covering every dialog that does not open a file picker.
+
+### Done in 1.4.0
+
+- Live sessions: when the host leaves, the guest who has been in longest takes over hosting and the others reconnect to them.
+- Printing: File > Print opens the Windows print dialog and prints straight to the printer, with the same pages as PDF export.
+- Spelling: English (UK), Spanish, French, German and Tagalog dictionaries, chosen per script on the Tools tab.
+- Windows fixes found by reading the code: Chinese and Japanese shown with Windows' own fonts, watching guests kept read-only with an input method, speech text sent as UTF-8.
 
 ### Still open
 
