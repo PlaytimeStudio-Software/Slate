@@ -4,7 +4,7 @@ Slate is Playtime Studio's desktop screenwriting application. It is a native Rus
 
 ## Install
 
-**Download:** the current Windows setup is [`installers/Slate-Setup-1.3.0.exe`](installers/Slate-Setup-1.3.0.exe). On GitHub, open the file and choose **Download raw file**.
+**Download:** the current Windows setup is [`installers/Slate-Setup-1.3.1.exe`](installers/Slate-Setup-1.3.1.exe). On GitHub, open the file and choose **Download raw file**.
 
 To rebuild it, the Windows setup is built on a Linux machine with `build/windows-setup.sh`. It needs Rust with the `x86_64-pc-windows-gnu` target, mingw-w64 and NSIS:
 
@@ -62,7 +62,7 @@ Scripts are saved as `.slate` files. Slate also opens `.fdx`, `.fountain`, and `
 ## Layout
 
 - `crates/slate-core`: the script model, screenplay layout, pagination, file formats, and PDF export.
-- `crates/slate-app`: the desktop application. `main.rs` is the app loop, `windows.rs` the dialogs, `ribbon.rs` and `panels.rs` the rest of the window, `live.rs` live sessions, `update.rs` updates.
+- `crates/slate-app`: the desktop application. `main.rs` is the app loop, `windows/` the dialogs, `ribbon.rs` and `panels.rs` the rest of the window, `live.rs` live sessions, `update.rs` updates.
 - `crates/slate-app/help`: the guides shown in Slate Help (F1).
 - `build/`: the Windows setup script (`installer.nsi`), the license agreement (`license.txt`), setup artwork, the update publisher (`publish-update.cjs`), and `third-party-notices.py`, which rewrites `THIRD-PARTY-NOTICES.txt` after dependencies change.
 

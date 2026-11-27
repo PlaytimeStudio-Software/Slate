@@ -123,7 +123,7 @@ Whatever this turns up is fixed before anything else in this plan.
 - Speed: the draft is kept from its own thread a second after a change, the planning views and status bar no longer redo the layout and word count every frame, and live sessions no longer copy the script on every keystroke.
 - Code: `main.rs` is split into the app loop, `windows.rs`, `ribbon.rs` and `panels.rs`; `ui_tests.rs` drives the real window (typing, tabs, buttons, windows); there is an interface size setting, search in Help and a guide to every ribbon button.
 
-### Done since 1.3.0
+### Done in 1.3.1
 
 - Speed: typing lays out only the pages after the change and redraws only the pages that moved, about 1 ms per keystroke on a 200-page script.
 - Code: each window is its own function, in `windows/app.rs`, `windows/writing.rs` and `windows/output.rs`; 19 tests drive the real window, covering every dialog that does not open a file picker.
