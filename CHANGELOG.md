@@ -4,6 +4,10 @@ All notable changes to Slate are recorded here.
 
 ## Unreleased
 
+### New
+
+- When the host leaves a live session, the guest who has been in it longest takes over hosting, and everyone else reconnects to them without losing changes they hadn't sent yet. The session still ends for everyone when guests can only watch or the host is alone.
+
 ### Fixed
 
 - Chinese and Japanese typed with a Windows input method now show on the page and in every window, using the Microsoft YaHei and Yu Gothic fonts that come with Windows. Before, they showed as empty boxes.

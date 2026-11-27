@@ -62,6 +62,8 @@ pub enum Message {
     People { people: Vec<Person>, view_only: bool },
     Snapshot { script: Box<Script> },
     Ended,
+    /// The host is leaving and `to` takes over at `address`; everyone else joins there with `code`.
+    Handoff { to: String, name: String, address: String, code: String },
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -269,12 +271,11 @@ pub struct Host {
 }
 
 impl Host {
-    fn start(context: &egui::Context, host: Person, id_base: u32, view_only: bool) -> Result<Self, String> {
+    fn start(context: &egui::Context, host: Person, id_base: u32, view_only: bool, code: String) -> Result<Self, String> {
         let listener = TcpListener::bind(("0.0.0.0", PORT)).map_err(|error| match error.kind() {
             std::io::ErrorKind::AddrInUse => format!("Another program, or another Slate, is already hosting on port {PORT}."),
             _ => format!("Slate could not start hosting: {error}"),
         })?;
-        let code = code();
         let hub = Arc::new(Mutex::new(Hub {
             code: code.clone(),
             view_only,
@@ -318,13 +319,26 @@ impl Host {
         }
     }
 
-    fn stop(&self) {
+    /// Ends hosting. Unless guests only watch, the writer who has been in the session longest takes it over; returns whether one does.
+    fn stop(&self) -> bool {
+        lock(&self.hub).closed = true;
+        // Wakes the accept loop so the port is free before anyone tries to take over.
+        let _ = TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], PORT)), Duration::from_secs(2));
         let mut hub = lock(&self.hub);
-        hub.broadcast(&Message::Ended, true);
-        hub.closed = true;
+        let successor = if hub.view_only { None } else { hub.peers.iter().find(|peer| peer.confirmed && peer.streams > 0).map(|peer| (peer.person.clone(), SocketAddr::new(peer.ip, PORT).to_string())) };
+        let handed = successor.is_some();
+        match successor {
+            Some((person, address)) => hub.broadcast(&Message::Handoff { to: person.id, name: person.name, address, code: code() }, true),
+            None => hub.broadcast(&Message::Ended, true),
+        }
         hub.streams.clear();
         drop(hub);
-        let _ = TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], PORT)), Duration::from_secs(2));
+        // Each stream sends what is already queued before it closes; waiting for that keeps the last message from being lost when Slate quits.
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline && lock(&self.hub).peers.iter().any(|peer| peer.streams > 0) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        handed
     }
 }
 
@@ -680,6 +694,8 @@ pub struct Session {
     shared_caret: Option<(Spot, Option<Spot>)>,
     presence_at: Instant,
     context: egui::Context,
+    /// While the session moves to a new host: the name of that host and the answer to joining it.
+    moving: Option<(String, Receiver<Result<(Session, Script), String>>)>,
 }
 
 fn spot(script: &Script, at: Pos) -> Option<Spot> {
@@ -709,7 +725,7 @@ impl Session {
         }
         let me = Person { id: "host".into(), name: Some(name.trim().to_string()).filter(|name| !name.is_empty()).unwrap_or_else(|| "Host".into()), color: 0, host: true };
         let base = first_free_range(&editor.script);
-        let host = Host::start(context, me.clone(), base, view_only)?;
+        let host = Host::start(context, me.clone(), base, view_only, code())?;
         Ok(Self {
             role: Role::Host(host),
             people: vec![me.clone()],
@@ -728,6 +744,7 @@ impl Session {
             shared_caret: None,
             presence_at: Instant::now(),
             context: context.clone(),
+            moving: None,
         })
     }
 
@@ -783,6 +800,7 @@ impl Session {
             shared_caret: None,
             presence_at: Instant::now(),
             context: context.clone(),
+            moving: None,
         };
         Ok((session, script))
     }
@@ -844,6 +862,7 @@ impl Session {
     /// Runs once a frame: shares this writer's changes and caret, and applies everyone else's.
     pub fn update(&mut self, editor: &mut Editor) -> Option<Event> {
         let mut ended = None;
+        let mut handoff = None;
         if !self.can_edit() && self.sent != Some(editor.revision) && editor.script != self.known {
             editor.replace_script(self.known.clone());
         }
@@ -926,10 +945,15 @@ impl Session {
                     }
                     let _ = guest.outbox.send(batch);
                 }
-                let links: Vec<Link> = guest.inbox.try_iter().collect();
+                // Once the session is moving, the old host's last words, such as the connection closing, no longer matter.
+                let links: Vec<Link> = if self.moving.is_some() { Vec::new() } else { guest.inbox.try_iter().collect() };
                 let mut heard = false;
                 for link in links {
                     match link {
+                        Link::Message(Message::Handoff { to, name, address, code }) => {
+                            handoff = Some((to, name, address, code));
+                            break;
+                        }
                         Link::Message(Message::Change { change, from, seq }) => {
                             sync::apply(&mut self.confirmed, change);
                             if from == self.me.id {
@@ -971,7 +995,7 @@ impl Session {
                     waiting => format!("The connection to the host dropped. Reconnecting... {waiting} changes of yours are waiting to be sent."),
                 });
                 // What the host will hold once it has this writer's unconfirmed changes too.
-                if heard {
+                if heard && handoff.is_none() {
                     let mut predicted = self.confirmed.clone();
                     for (_, change) in &self.pending {
                         sync::apply(&mut predicted, change.clone());
@@ -981,11 +1005,106 @@ impl Session {
                 }
             }
         }
+        if let Some((to, name, address, code)) = handoff {
+            ended = self.hand_over(editor, &to, name, address, code);
+        }
+        if let Some(event) = self.arrive(editor) {
+            ended = Some(event);
+        }
         // Set again last: a co-writer's script settings or a reloaded script arrive without it.
         editor.script.id_range = self.ids.clone();
         self.sent = Some(editor.revision);
         self.share_caret(editor);
         ended
+    }
+
+    /// Follows the old host's hand-off: this writer starts hosting, or starts joining whoever does.
+    fn hand_over(&mut self, editor: &Editor, to: &str, name: String, address: String, code: String) -> Option<Event> {
+        let Role::Guest(guest) = &self.role else { return None };
+        guest.stop.store(true, Ordering::Relaxed);
+        if let Some(stream) = guest.stream.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take() {
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        }
+        if to != self.me.id {
+            let (answer, receiver) = mpsc::channel();
+            let (context, my_name) = (self.context.clone(), self.me.name.clone());
+            std::thread::spawn(move || {
+                let deadline = Instant::now() + Duration::from_secs(30);
+                let result = loop {
+                    match Session::join(&context, &address, &code, &my_name) {
+                        Err(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(500)),
+                        result => break result,
+                    }
+                };
+                let _ = answer.send(result);
+                context.request_repaint();
+            });
+            self.status = Some(format!("The host left. Moving the session to {name}..."));
+            self.moving = Some((name, receiver));
+            return None;
+        }
+        let me = Person { id: "host".into(), name: self.me.name.clone(), color: self.me.color, host: true };
+        let base = first_free_range(&editor.script).max(self.ids.0.map_or(0, |(_, end)| end.div_ceil(ID_SPACE) * ID_SPACE));
+        // The old host lets go of the port a moment before saying who takes over; on one computer the two can overlap.
+        let mut started = Host::start(&self.context, me.clone(), base, false, code.clone());
+        for _ in 0..20 {
+            if started.is_ok() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+            started = Host::start(&self.context, me.clone(), base, false, code.clone());
+        }
+        match started {
+            Ok(host) => {
+                self.role = Role::Host(host);
+                self.people = vec![me.clone()];
+                self.me = me;
+                self.view_only = false;
+                self.presence.clear();
+                self.known = editor.script.clone();
+                self.pending.clear();
+                self.reconnecting = false;
+                self.status = None;
+                self.ids = slate_core::model::IdRange(Some((base, base.saturating_add(ID_SPACE))));
+                self.shared_caret = None;
+                Some(Event::Notice("The host left, so you are hosting the session now. The others are reconnecting to you.".into()))
+            }
+            Err(error) => Some(Event::Ended(format!("The host left, and this computer could not take the session over: {error}"))),
+        }
+    }
+
+    /// Finishes moving to a new host: this writer's unconfirmed changes go to the new host on top of its script.
+    fn arrive(&mut self, editor: &mut Editor) -> Option<Event> {
+        let (name, receiver) = self.moving.as_ref()?;
+        let result = match receiver.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) => return None,
+            Err(mpsc::TryRecvError::Disconnected) => Err("joining stopped unexpectedly".into()),
+        };
+        let name = name.clone();
+        let (mut session, script) = match result {
+            Ok(joined) => joined,
+            Err(error) => return Some(Event::Ended(format!("The host left, and the session could not move to {name}: {error}"))),
+        };
+        let mut predicted = script.clone();
+        let mut batch = Vec::new();
+        for (_, change) in std::mem::take(&mut self.pending) {
+            if sync::apply(&mut predicted, change.clone()).is_some() {
+                session.seq += 1;
+                session.pending.push_back((session.seq, change.clone()));
+                batch.push(Message::Change { change, from: session.me.id.clone(), seq: session.seq });
+            }
+        }
+        if let Role::Guest(guest) = &session.role {
+            if !batch.is_empty() {
+                let _ = guest.outbox.send(batch);
+            }
+        }
+        editor.apply_remote(sync::diff(&editor.script, &predicted));
+        session.known = editor.script.clone();
+        session.sent = Some(editor.revision);
+        *self = session;
+        Some(Event::Notice(format!("The host left, so {name} is hosting the session now.")))
     }
 
     fn share_caret(&mut self, editor: &Editor) {
@@ -1009,7 +1128,8 @@ impl Session {
         }
     }
 
-    pub fn end(self) {
+    /// Leaves the session; returns whether it goes on with someone else hosting.
+    pub fn end(self) -> bool {
         match self.role {
             Role::Host(host) => host.stop(),
             Role::Guest(guest) => {
@@ -1020,6 +1140,7 @@ impl Session {
                 let body = serde_json::json!({ "peer": guest.peer, "sealed": seal(&guest.key, TO_HOST, b"{}") });
                 let address = guest.address;
                 std::thread::spawn(move || call(&address, "POST", "/live/leave", &body));
+                true
             }
         }
     }
@@ -1106,15 +1227,42 @@ mod tests {
         dee.update(&mut Editor::new(host_editor.script.clone()));
         dee.end();
 
-        host.end();
+        // A change the old host never gets to confirm still reaches whoever takes over.
+        guests[1].1.set_caret(Pos { block: 2, offset: 11 }, false);
+        guests[1].1.insert(" Late.");
+        guests[1].0.update(guests[1].1);
+        assert!(host.end());
         let started = Instant::now();
-        loop {
-            if matches!(guests[0].0.update(guests[0].1), Some(Event::Ended(_))) {
-                break;
-            }
-            assert!(started.elapsed() < Duration::from_secs(10), "the guest was not told the session ended");
+        while !(ben.is_host() && ben.people.len() == 2 && cal.moving.is_none() && !cal.is_host() && cal.pending.is_empty() && cal_editor.script == ben_editor.script && ben_editor.script.blocks[2].text == "Cal's line. Late.") {
+            assert!(started.elapsed() < Duration::from_secs(20), "the session did not move to Ben");
+            ben.update(&mut ben_editor);
+            cal.update(&mut cal_editor);
             std::thread::sleep(Duration::from_millis(20));
         }
+        assert_eq!(cal.people.iter().map(|person| person.name.as_str()).collect::<Vec<_>>(), vec!["Ben", "Cal"]);
+        assert_eq!(cal.chat.iter().map(|line| line.text.as_str()).collect::<Vec<_>>(), vec!["Cut the gull?"]);
+
+        ben_editor.set_caret(Pos { block: 1, offset: 0 }, false);
+        ben_editor.insert("Big ");
+        cal_editor.set_caret(Pos { block: 2, offset: 0 }, false);
+        cal_editor.insert("CAL: ");
+        let started = Instant::now();
+        while !(ben_editor.script.blocks[1].text == "Big Waves." && ben_editor.script.blocks[2].text.starts_with("CAL: ") && cal_editor.script == ben_editor.script) {
+            assert!(started.elapsed() < Duration::from_secs(10), "the new host and its guest did not settle");
+            ben.update(&mut ben_editor);
+            cal.update(&mut cal_editor);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+
+        // Leaving again hands the session on once more; the last writer out just ends it.
+        assert!(ben.end());
+        let started = Instant::now();
+        while !cal.is_host() {
+            assert!(started.elapsed() < Duration::from_secs(10), "Cal did not take over");
+            cal.update(&mut cal_editor);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!cal.end());
     }
 
     #[test]

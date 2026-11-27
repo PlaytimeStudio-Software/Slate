@@ -16,7 +16,7 @@ Two or more people write in the same script at the same time, each on their own 
 - A **Chat** tab in the right-hand panel, beside Script notes.
 - **Follow** next to a name keeps your view on that person's caret; **Following** stops it.
 - The host can tick **Guests can only watch** for a table read or a review.
-- The host presses **End session**; a guest presses **Leave**.
+- A guest presses **Leave**. The host's button says **Leave** while someone can take over hosting, and **End session** when nobody can.
 
 ### Guests cannot save
 
@@ -92,7 +92,7 @@ Marks stay with the writer who made the change. The writer's Slate works out the
 - **Joining**: the guest's own draft is set aside, unsaved changes included, and comes back when they leave. Nothing asks them to save first.
 - **Saving**: only the host saves; see [Guests cannot save](#guests-cannot-save). The host's five-minute versions include everyone's changes.
 - **Reconnecting**: a guest who loses the connection keeps writing. Their changes wait and are sent when the link is back, and the guest catches up on what the host sent meanwhile; a guest who missed more than the host's last 4,000 messages gets the whole script again. After two minutes without the host, the guest leaves the session and their own script comes back.
-- **Host leaves**: guests are told, the shared script closes, and their own draft comes back. The host can start the session again with the same room name or address.
+- **Host leaves**: unless guests may only watch, the host sends `{ "t": "handoff", "to": "guest-1", "name": "Ben", "address": "192.168.1.20:7448", "code": "..." }`, sealed like every message, naming the guest who joined first and is still connected. That guest starts hosting on its own computer with the new code; everyone else joins it there, retrying for 30 seconds, and sends again the changes the old host never confirmed. With nobody to take over, guests are told the session ended, the shared script closes, and their own draft comes back.
 
 ## Telling Slate and Forge3D apart
 

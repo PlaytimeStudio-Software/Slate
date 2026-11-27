@@ -325,7 +325,11 @@ impl App {
                         });
                     }
                     ui.add_space(6.0);
-                    end = ui.button(if session.is_host() { "End session" } else { "Leave" }).clicked();
+                    let ends = session.is_host() && (session.view_only || session.people.len() < 2);
+                    end = ui.button(if ends { "End session" } else { "Leave" }).clicked();
+                    if session.is_host() && !ends {
+                        ui.weak("The guest who has been here longest takes over hosting.");
+                    }
                 }
             }
             if let Some(error) = &self.live_error {

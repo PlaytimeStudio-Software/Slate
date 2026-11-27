@@ -31,13 +31,16 @@ Your own script is set aside while you are a guest, unsaved changes included, an
 
 ## Only the host saves
 
-Guests cannot save, export, print or keep versions of the shared script. The host's file is the only copy, and the host's five-minute versions include everyone's changes. New and Open are turned off for everyone until the session ends.
+Guests cannot save, export, print or keep versions of the shared script. A guest who takes over hosting can. The host's file is the only copy, and the host's five-minute versions include everyone's changes. New and Open are turned off for everyone until the session ends.
 
 ## Dropped connections and ending
 
 - If a guest's connection drops, Slate reconnects by itself for up to two minutes and catches up on what was missed. The Live session window shows how many of your changes are waiting to be sent.
 - A guest who missed a great deal while away gets the host's whole script again.
-- The host presses **End session**; a guest presses **Leave**. Either way, a guest's own script comes back.
+- A guest presses **Leave**, and their own script comes back.
+- When the host presses **Leave**, the guest who has been in the session longest takes over hosting and everyone else reconnects to them by themselves, changes they hadn't sent yet included. The new host gets a new code, shown in their Live session window, and can save the script. On that computer Windows may ask once to allow Slate through the firewall; choose Allow, or the others cannot reconnect.
+- The session ends for everyone when the host is alone, when guests can only watch (the button then says **End session**), or when the host's computer stops without leaving, such as a crash.
+- The last writer to leave a session they took over keeps its script open, unsaved, so Slate asks them to save it. The script they had open before joining is kept in File > Versions of that script if it had unsaved changes.
 
 ## Privacy
 

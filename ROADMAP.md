@@ -110,7 +110,7 @@ Slate is built and tested on Linux. On Windows it has been installed, started an
 | Printing | File > Print opens the PDF in the PC's PDF viewer |
 | Read aloud | Voices listed in Tools > Characters; each character read in their voice; no console window flashes |
 | Updates (done) | An installed copy offered 1.3.0, downloaded it, and Install and Restart finished on 1.3.0; the same copy then updated to 1.3.1 and moved to `Program Files\Playtime Studio\Slate`; the old folder was emptied but left behind, fixed for the next release |
-| Live session | Two PCs, both on 1.3.0 or later (earlier versions can't join an encrypted session): firewall prompt, join with address and code, typing on both, chat, Guests can only watch, pulling the network cable for a few seconds, Leave |
+| Live session | Two PCs, both on 1.3.0 or later (earlier versions can't join an encrypted session): firewall prompt, join with address and code, typing on both, chat, Guests can only watch, pulling the network cable for a few seconds, Leave, and the host pressing Leave with two guests in (the first guest takes over; allow the firewall prompt on that PC) |
 | Typing in Chinese or Japanese | Text composed with the Windows input method lands in the page |
 | Error log | Help > Error log folder opens, and `errors.log` records a failed update check |
 
@@ -133,7 +133,6 @@ Whatever this turns up is fixed before anything else in this plan.
 | Item | Why | Size | Waiting on |
 |---|---|---|---|
 | Sessions through Huddle | Co-writers outside the office | large | Huddle needs the sign-in endpoints listed in `docs/COLLABORATION.md` |
-| Pass hosting on when the host leaves | Today the session ends for everyone | medium | a decision: the new host would hold and save the script, and guests cannot save today |
 | Final Draft script notes, tags and locked pages | They are dropped on import and export | medium | a sample `.fdx` from Final Draft that contains them |
 | Print straight to a printer | Printing goes through a PDF viewer, an extra step | medium | a Windows PC to build and test it against; it uses the Windows printing system |
 | More spelling dictionaries | English (US) only | small each | a choice of languages; each dictionary adds a few megabytes to the setup |

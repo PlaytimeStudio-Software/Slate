@@ -477,27 +477,48 @@ impl App {
         self.live.as_ref().is_some_and(|live| !live.is_host())
     }
 
-    fn leave_live(&mut self, ui: &egui::Ui, why: Option<String>) {
-        let Some(session) = self.live.take() else { return };
+    /// Ends this writer's part in the session and brings back the script they had open before joining, unless nobody else is left to hold the session's script.
+    fn end_live(&mut self) -> Option<String> {
+        let session = self.live.take()?;
         let host = session.is_host();
-        session.end();
-        if let Some((editor, path, saved)) = self.own_draft.take() {
+        let continues = session.end();
+        let Some((editor, path, saved)) = self.own_draft.take() else {
+            return Some(if !host { "You left the live session." } else if continues { "You left the live session. A guest is hosting it now." } else { "The live session ended." }.into());
+        };
+        if continues || !host {
             self.editor = editor;
             self.path = path;
             self.saved = saved;
             self.pages.layout.invalidate();
+            return Some("You left the live session.".into());
         }
+        // A guest who took over hosting and leaves last keeps the session's script, unsaved, so Slate asks to save it.
+        self.saved = self.editor.revision.wrapping_sub(1);
+        if saved != editor.revision {
+            let key = path.as_ref().and_then(|path| path.file_stem()).map_or_else(|| editor.script.title.clone(), |stem| stem.to_string_lossy().into_owned());
+            files::snapshot(&editor.script, &key);
+            return Some(format!("The live session ended. Its script is still open; save it to keep it. Your own unsaved \"{}\" was kept in File > Versions of that script.", editor.script.title));
+        }
+        Some("The live session ended. Its script is still open; save it to keep it.".into())
+    }
+
+    fn leave_live(&mut self, ui: &egui::Ui, why: Option<String>) {
+        let left = self.end_live();
         self.follow = None;
         self.chatting = false;
         self.pages.others.clear();
         self.pages.read_only = false;
-        self.say(ui, why.unwrap_or_else(|| if host { "The live session ended.".into() } else { "You left the live session.".into() }));
+        if let Some(text) = why.or(left) {
+            self.say(ui, text);
+        }
     }
 
     fn live_frame(&mut self, ui: &egui::Ui) {
         if self.joining.as_ref().is_some_and(std::thread::JoinHandle::is_finished) {
             match self.joining.take().map(std::thread::JoinHandle::join) {
-                Some(Ok(Ok((session, _)))) if self.live.is_some() => session.end(),
+                Some(Ok(Ok((session, _)))) if self.live.is_some() => {
+                    session.end();
+                }
                 Some(Ok(Ok((session, script)))) => {
                     self.saver.keep(Session { script: self.editor.script.clone(), path: self.path.clone(), dirty: self.dirty() });
                     let own = std::mem::replace(&mut self.editor, Editor::new(script));
@@ -752,7 +773,8 @@ impl App {
     }
 
     fn store(&mut self, now: f64, context: &egui::Context) {
-        if self.guest() {
+        // The draft file still holds the script this writer had open before joining, until they leave.
+        if self.own_draft.is_some() {
             return;
         }
         let key = (self.editor.serial, self.editor.revision);
@@ -874,14 +896,7 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        if let Some(session) = self.live.take() {
-            session.end();
-        }
-        if let Some((editor, path, saved)) = self.own_draft.take() {
-            self.editor = editor;
-            self.path = path;
-            self.saved = saved;
-        }
+        self.end_live();
         self.keep_version(f64::MAX, true);
         self.saver.finish(Session { script: self.editor.script.clone(), path: self.path.clone(), dirty: self.dirty() });
         self.settings.save();
