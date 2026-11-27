@@ -202,7 +202,7 @@ fn rgb(hex: u32) -> Color32 {
     Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
 }
 
-fn fonts() -> FontDefinitions {
+fn fonts(system: &std::path::Path) -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     let faces: [(&str, &[u8]); 4] = [
         ("script", include_bytes!("../assets/CourierPrime-Regular.ttf")),
@@ -213,6 +213,14 @@ fn fonts() -> FontDefinitions {
     for (name, bytes) in faces {
         fonts.font_data.insert(name.to_string(), Arc::new(FontData::from_static(bytes)));
         fonts.families.insert(FontFamily::Name(name.into()), vec![name.to_string(), "Hack".to_string()]);
+    }
+    // The bundled fonts have no Chinese or Japanese, so Windows' own fonts fill in for text typed with an input method.
+    for file in ["msyh.ttc", "YuGothR.ttc"] {
+        let Ok(bytes) = std::fs::read(system.join(file)) else { continue };
+        fonts.font_data.insert(file.to_string(), Arc::new(FontData::from_owned(bytes)));
+        for family in fonts.families.values_mut() {
+            family.push(file.to_string());
+        }
     }
     fonts
 }
@@ -385,7 +393,7 @@ fn eighths(count: usize) -> String {
 
 impl App {
     fn new(context: &eframe::CreationContext<'_>, argument: Option<PathBuf>) -> Self {
-        context.egui_ctx.set_fonts(fonts());
+        context.egui_ctx.set_fonts(fonts(&std::path::PathBuf::from(std::env::var_os("WINDIR").unwrap_or_default()).join("Fonts")));
         context.egui_ctx.all_styles_mut(|style| {
             style.spacing.button_padding = Vec2::new(9.0, 5.0);
             style.spacing.item_spacing = Vec2::new(6.0, 6.0);

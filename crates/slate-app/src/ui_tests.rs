@@ -318,3 +318,42 @@ fn a_new_script_over_unsaved_changes_asks_first() {
     assert!(!harness.state().editor.script.blocks.iter().any(|block| block.text.to_lowercase().contains("unsaved")));
 }
 
+
+fn windows_fonts() -> std::path::PathBuf {
+    let folder = std::env::temp_dir().join(format!("slate-fonts-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    if !folder.join("msyh.ttc").exists() {
+        std::fs::copy("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc", folder.join("msyh.ttc")).unwrap();
+    }
+    folder
+}
+
+#[test]
+fn chinese_and_japanese_come_from_the_windows_fonts() {
+    let folder = windows_fonts();
+    let context = egui::Context::default();
+    context.set_fonts(fonts(&folder));
+    context.begin_pass(Default::default());
+    for family in [FontFamily::Proportional, FontFamily::Monospace, FontFamily::Name("script".into()), FontFamily::Name("script-bold".into())] {
+        assert!(context.fonts_mut(|fonts| fonts.has_glyphs(&egui::FontId::new(12.0, family.clone()), "中文かな")), "{family:?}");
+    }
+    context.end_pass().textures_delta.clear();
+}
+
+#[test]
+fn input_method_text_lands_on_the_page_except_for_guests_who_watch() {
+    let mut harness = slate();
+    harness.ctx.set_fonts(fonts(&windows_fonts()));
+    open(&mut harness, vec![Block::new(ACTION, "")]);
+    harness.get_by_label("Screenplay pages").focus();
+    harness.run_steps(3);
+    harness.event(egui::Event::Ime(egui::ImeEvent::Preedit { text: "ni".into(), active_range_chars: None }));
+    harness.run_steps(3);
+    harness.event(egui::Event::Ime(egui::ImeEvent::Commit("你好".into())));
+    harness.run_steps(3);
+    assert_eq!(harness.state().editor.script.blocks[0].text, "你好");
+    harness.state_mut().pages.read_only = true;
+    harness.event(egui::Event::Ime(egui::ImeEvent::Commit("再见".into())));
+    harness.run_steps(3);
+    assert_eq!(harness.state().editor.script.blocks[0].text, "你好");
+}

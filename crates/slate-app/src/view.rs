@@ -377,7 +377,7 @@ impl PageView {
         let moving = |key: &Key| matches!(key, Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown | Key::Home | Key::End | Key::PageUp | Key::PageDown);
         for event in events {
             let edits = match &event {
-                egui::Event::Copy | egui::Event::Ime(_) => false,
+                egui::Event::Copy => false,
                 egui::Event::Key { key, modifiers, .. } => !moving(key) && !(modifiers.ctrl && *key == Key::A),
                 _ => true,
             };

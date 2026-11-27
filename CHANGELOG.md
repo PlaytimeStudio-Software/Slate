@@ -6,6 +6,9 @@ All notable changes to Slate are recorded here.
 
 ### Fixed
 
+- Chinese and Japanese typed with a Windows input method now show on the page and in every window, using the Microsoft YaHei and Yu Gothic fonts that come with Windows. Before, they showed as empty boxes.
+- A guest who can only watch can no longer type into the script through an input method.
+- Read aloud passes curly quotes, dashes and accented letters to Windows speech correctly instead of as garbled characters.
 - Updating from a copy in the old install folder now removes that folder. In 1.3.1 it emptied the folder but left it behind, because the setup was still working inside it.
 
 ## 1.3.1 — 2026-11-27

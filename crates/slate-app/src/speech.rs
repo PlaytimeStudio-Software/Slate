@@ -2,9 +2,10 @@ use std::io::Write;
 use std::process::{Child, Command, Stdio};
 use std::sync::OnceLock;
 
+// Run with no console, so the streams are opened as UTF-8 directly instead of through [Console] encodings, which need one.
 // Text arrives as UTF-8 lines of "voice<TAB>words"; an empty voice means the Windows default.
-const SPEAK: &str = "[Console]::InputEncoding = [Text.Encoding]::UTF8; Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $default = $s.Voice.Name; foreach ($line in [Console]::In.ReadToEnd() -split [char]10) { $part = $line -split [char]9, 2; if ($part.Count -lt 2) { continue }; $voice = if ($part[0]) { $part[0] } else { $default }; try { $s.SelectVoice($voice) } catch { $s.SelectVoice($default) }; $s.Speak($part[1]) }";
-const LIST: &str = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).GetInstalledVoices() | Where-Object { $_.Enabled } | ForEach-Object { $_.VoiceInfo.Name }";
+const SPEAK: &str = "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $default = $s.Voice.Name; $text = (New-Object IO.StreamReader([Console]::OpenStandardInput(), [Text.Encoding]::UTF8)).ReadToEnd(); foreach ($line in $text -split [char]10) { $part = $line -split [char]9, 2; if ($part.Count -lt 2) { continue }; $voice = if ($part[0]) { $part[0] } else { $default }; try { $s.SelectVoice($voice) } catch { $s.SelectVoice($default) }; $s.Speak($part[1]) }";
+const LIST: &str = "Add-Type -AssemblyName System.Speech; $out = New-Object IO.StreamWriter([Console]::OpenStandardOutput(), (New-Object Text.UTF8Encoding $false)); (New-Object System.Speech.Synthesis.SpeechSynthesizer).GetInstalledVoices() | Where-Object { $_.Enabled } | ForEach-Object { $out.WriteLine($_.VoiceInfo.Name) }; $out.Flush()";
 
 static VOICES: OnceLock<Vec<String>> = OnceLock::new();
 
