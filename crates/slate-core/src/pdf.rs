@@ -35,8 +35,8 @@ pub enum Draw {
     Text { font: usize, x: f32, y: f32, text: String },
     /// A thin rule under or through text.
     Rule { from: f32, to: f32, y: f32 },
-    /// Large, pale, bold text across the page at 45 degrees, starting at `x`, `y`.
-    Watermark { x: f32, y: f32, text: String },
+    /// Pale bold text at `size` points along the page's diagonal, its baseline starting at `x`, `y` and rising at 45 degrees.
+    Watermark { x: f32, y: f32, size: f32, text: String },
 }
 
 /// The pages of a script as drawing steps, and their size in points.
@@ -123,7 +123,7 @@ pub fn sheets(script: &Script, options: &Options) -> Sheets {
             draws.push(Draw::Fill { x: 0.0, y: 0.0, width, height, color });
         }
         if !options.watermark.is_empty() {
-            draws.push(Draw::Watermark { x: width * 0.18, y: height * 0.3, text: options.watermark.clone() });
+            draws.push(watermark(&options.watermark, width, height));
         }
         let mut header = options.header.clone();
         if let Some(set) = revised {
@@ -177,6 +177,18 @@ pub fn sheets(script: &Script, options: &Options) -> Sheets {
     Sheets { width, height, pages }
 }
 
+/// Centers the watermark on the page, across about two thirds of the diagonal, at no more than 144 points.
+fn watermark(text: &str, width: f32, height: f32) -> Draw {
+    let length = text.chars().count().max(1) as f32;
+    let size = (0.66 * width.hypot(height) / (0.6 * length)).min(144.0);
+    let (along, half_cap) = (length * 0.6 * size / 2.0, 0.3 * size);
+    let step = std::f32::consts::FRAC_1_SQRT_2;
+    // Back half the text's length along the diagonal, then down half the capital height across it.
+    let x = width / 2.0 - along * step + half_cap * step;
+    let y = height / 2.0 - along * step - half_cap * step;
+    Draw::Watermark { x, y, size, text: text.to_string() }
+}
+
 fn stream(draws: &[Draw]) -> Vec<u8> {
     let mut stream = Vec::new();
     for draw in draws {
@@ -186,8 +198,8 @@ fn stream(draws: &[Draw]) -> Vec<u8> {
             }
             Draw::Text { font, x, y, text } => text_at(&mut stream, *font, *x, *y, text),
             Draw::Rule { from, to, y } => stream.extend(format!("0.6 w {from:.2} {y:.2} m {to:.2} {y:.2} l S\n").bytes()),
-            Draw::Watermark { x, y, text } => {
-                stream.extend(format!("BT /F2 64 Tf 0.85 g 0.7071 0.7071 -0.7071 0.7071 {x:.1} {y:.1} Tm (").bytes());
+            Draw::Watermark { x, y, size, text } => {
+                stream.extend(format!("BT /F2 {size:.1} Tf 0.85 g 0.7071 0.7071 -0.7071 0.7071 {x:.1} {y:.1} Tm (").bytes());
                 escape_into(&mut stream, text);
                 stream.extend(b") Tj ET 0 g\n");
             }

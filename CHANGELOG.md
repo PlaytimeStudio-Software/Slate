@@ -2,6 +2,12 @@
 
 All notable changes to Slate are recorded here.
 
+## Unreleased
+
+### Changed
+
+- The watermark on PDFs and printed pages runs corner to corner through the middle of the page, sized to its length: up to 144 points for a short word like DRAFT, smaller for longer ones so it always fits. Before, it sat small in the lower left.
+
 ## 1.4.0 — 2026-11-27
 
 ### New

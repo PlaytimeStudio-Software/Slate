@@ -48,7 +48,6 @@ pub fn print(script: &Script, options: &Options) -> Result<bool, String> {
         CreateFontW(-(size / 72.0 * dpi_y).round() as i32, 0, angle, angle, weight as i32, u32::from(style & 2 == 2), 0, 0, u32::from(DEFAULT_CHARSET), u32::from(OUT_TT_PRECIS), u32::from(CLIP_DEFAULT_PRECIS), u32::from(PROOF_QUALITY), u32::from(FIXED_PITCH | FF_MODERN), face.as_ptr())
     };
     let faces: Vec<HFONT> = (0..4).map(|style| font(12.0, style, 0)).collect();
-    let watermark = font(64.0, 1, 450);
     let column = (7.2 / 72.0 * dpi_x).round() as i32;
 
     let name = wide(&script.title);
@@ -92,12 +91,15 @@ pub fn print(script: &Script, options: &Options) -> Result<bool, String> {
                             MoveToEx(dc, left, height, null_mut());
                             LineTo(dc, right, height);
                         }
-                        pdf::Draw::Watermark { x, y, text } => {
+                        pdf::Draw::Watermark { x, y, size, text } => {
                             let units: Vec<u16> = text.encode_utf16().collect();
                             let (left, baseline) = at(*x, *y);
+                            let watermark = font(*size, 1, 450);
                             SelectObject(dc, watermark);
                             SetTextColor(dc, 0xd9d9d9);
                             ExtTextOutW(dc, left, baseline, 0, null(), units.as_ptr(), units.len() as u32, null());
+                            SelectObject(dc, faces[0]);
+                            DeleteObject(watermark);
                         }
                     }
                 }
@@ -115,7 +117,7 @@ pub fn print(script: &Script, options: &Options) -> Result<bool, String> {
                 windows_sys::Win32::Storage::Xps::AbortDoc(dc);
             }
         }
-        for face in faces.into_iter().chain([watermark]) {
+        for face in faces {
             DeleteObject(face);
         }
         for handle in fonts {

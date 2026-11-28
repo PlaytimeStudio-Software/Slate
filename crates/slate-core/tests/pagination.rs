@@ -227,6 +227,15 @@ fn printed_sheets_carry_the_title_page_watermark_and_page_range() {
     let text = |page: &[pdf::Draw]| page.iter().filter_map(|draw| if let pdf::Draw::Text { text, .. } = draw { Some(text.clone()) } else { None }).collect::<Vec<_>>();
     assert!(text(&all.pages[0]).contains(&"LONG WALK".to_string()));
     assert!(all.pages.len() > 3 && all.pages[1..].iter().all(|page| page.iter().any(|draw| matches!(draw, pdf::Draw::Watermark { text, .. } if text == "DRAFT"))));
+    // The middle of the watermark's baseline, raised by half a capital, lands on the middle of the page.
+    for word in ["DRAFT", "CONFIDENTIAL - DO NOT COPY"] {
+        let sheets = pdf::sheets(&script, &pdf::Options { watermark: word.into(), ..pdf::Options::default() });
+        let Some(pdf::Draw::Watermark { x, y, size, .. }) = sheets.pages[0].iter().find(|draw| matches!(draw, pdf::Draw::Watermark { .. })).cloned() else { panic!("no watermark") };
+        let (along, step) = (word.chars().count() as f32 * 0.6 * size / 2.0, std::f32::consts::FRAC_1_SQRT_2);
+        let (middle_x, middle_y) = (x + along * step - 0.3 * size * step, y + along * step + 0.3 * size * step);
+        assert!((middle_x - 306.0).abs() < 0.5 && (middle_y - 396.0).abs() < 0.5, "{word} centers at {middle_x}, {middle_y}");
+        assert!(size <= 144.0 && word.chars().count() as f32 * 0.6 * size <= 0.67 * 612f32.hypot(792.0));
+    }
     let some = pdf::sheets(&script, &pdf::Options { first_page: 2, last_page: 3, ..pdf::Options::default() });
     assert_eq!(some.pages.len(), 2);
     assert!(text(&some.pages[0]).contains(&"2.".to_string()));
