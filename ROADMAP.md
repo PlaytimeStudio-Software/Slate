@@ -108,10 +108,10 @@ Slate is built and tested on Linux. On Windows it has been installed, started an
 | Setup | Installs for one user and for everyone; upgrades 1.1.0 in place; shortcuts and `.slate` files open Slate |
 | First run | Splash, Open and Save dialogs, New and Open asking before unsaved work is dropped |
 | Printing (done) | On 1.4.0 (2026-11-28), File > Print opened the Windows print dialog and printed through Microsoft Print to PDF: Courier Prime, the same line breaks, scene numbers, (MORE) and (CONT'D), page numbers and watermark position as the exported PDF |
-| Read aloud | Voices listed in Tools > Characters; each character read in their voice; no console window flashes |
+| Read aloud | On 1.4.0 reading worked in the Windows default voice, but the voice lists offered nothing else; from 1.4.1 Slate reads the installed voices from the registry instead of PowerShell. Still to see: voices listed in Tools > Characters; each character read in their voice; curly quotes and accents read normally |
 | Updates (done) | An installed copy offered 1.3.0, downloaded it, and Install and Restart finished on 1.3.0; the same copy then updated to 1.3.1 and moved to `Program Files\Playtime Studio\Slate`; the old folder was emptied but left behind, fixed in 1.4.0; it then updated to 1.4.0 |
 | Live session | Two PCs, both on 1.3.0 or later (earlier versions can't join an encrypted session): firewall prompt, join with address and code, typing on both, chat, Guests can only watch, pulling the network cable for a few seconds, Leave, and the host pressing Leave with two guests in (the first guest takes over; allow the firewall prompt on that PC) |
-| Spelling languages | Tools > Language > French, then type "chateau": it is underlined and right-click offers "château"; the choice is still there after saving and opening the script again |
+| Spelling languages (done) | On 1.4.0 (2026-11-28), Tools > Language worked as described: French underlined "chateau", offered "château", and kept its choice after saving and opening |
 | Typing in Chinese or Japanese | Text composed with the Windows input method lands in the page |
 | Error log | Help > Error log folder opens, and `errors.log` records a failed update check |
 

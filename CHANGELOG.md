@@ -4,6 +4,10 @@ All notable changes to Slate are recorded here.
 
 ## Unreleased
 
+### Fixed
+
+- The voice lists in Read aloud and Tools > Characters show the voices installed in Windows again. Slate now reads them straight from Windows instead of asking PowerShell, which could come back empty and left only "Windows default".
+
 ### Changed
 
 - The watermark on PDFs and printed pages runs corner to corner through the middle of the page, sized to its length: up to 144 points for a short word like DRAFT, smaller for longer ones so it always fits. Before, it sat small in the lower left.
