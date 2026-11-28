@@ -2,7 +2,7 @@
 
 All notable changes to Slate are recorded here.
 
-## Unreleased
+## 1.4.1 — 2026-11-28
 
 ### Fixed
 
