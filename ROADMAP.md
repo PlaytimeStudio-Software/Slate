@@ -111,6 +111,7 @@ Slate is built and tested on Linux. On Windows it has been installed, started an
 | Read aloud | Voices listed in Tools > Characters; each character read in their voice; no console window flashes |
 | Updates (done) | An installed copy offered 1.3.0, downloaded it, and Install and Restart finished on 1.3.0; the same copy then updated to 1.3.1 and moved to `Program Files\Playtime Studio\Slate`; the old folder was emptied but left behind, fixed in 1.4.0; it then updated to 1.4.0 |
 | Live session | Two PCs, both on 1.3.0 or later (earlier versions can't join an encrypted session): firewall prompt, join with address and code, typing on both, chat, Guests can only watch, pulling the network cable for a few seconds, Leave, and the host pressing Leave with two guests in (the first guest takes over; allow the firewall prompt on that PC) |
+| Spelling languages | Tools > Language > French, then type "chateau": it is underlined and right-click offers "château"; the choice is still there after saving and opening the script again |
 | Typing in Chinese or Japanese | Text composed with the Windows input method lands in the page |
 | Error log | Help > Error log folder opens, and `errors.log` records a failed update check |
 
