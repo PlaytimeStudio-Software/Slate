@@ -319,11 +319,15 @@ fn a_new_script_over_unsaved_changes_asks_first() {
 }
 
 
+/// A stand-in for Windows' font folder, made once and shared by every test run.
 fn windows_fonts() -> std::path::PathBuf {
-    let folder = std::env::temp_dir().join(format!("slate-fonts-{}", std::process::id()));
+    let folder = std::env::temp_dir().join("slate-test-fonts");
     std::fs::create_dir_all(&folder).unwrap();
     if !folder.join("msyh.ttc").exists() {
-        std::fs::copy("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc", folder.join("msyh.ttc")).unwrap();
+        // Copied under a name of its own and then renamed, so a test running alongside never reads half a file.
+        let partial = folder.join(format!("msyh-{}.part", std::process::id()));
+        std::fs::copy("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc", &partial).unwrap();
+        std::fs::rename(&partial, folder.join("msyh.ttc")).unwrap();
     }
     folder
 }
