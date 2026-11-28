@@ -20,7 +20,7 @@ The earlier Electron app has been removed. It defined the behavior this roadmap 
 
 ### Known gaps in what exists
 
-- The Windows build has not been through the checks in Step 1 of the plan below, including the file dialogs and printing.
+- The Windows build has been through part of the checks in Step 1 of the plan below (updates, printing, spelling languages); the rest, including the file dialogs, live sessions on two PCs and read aloud voices, are still to do.
 
 ## Phases
 
@@ -29,7 +29,7 @@ Each phase ends with its features covered by tests in the crate that owns them a
 ### Phase 1: Windows check and polish (small)
 - Done: icon on the program file (with version details), window and shortcuts; line icons in the ribbon and top row; clipboard buttons on the Home and Edit tabs.
 - Done: final Slate logo in the Forge family style; splash screen shown for at least three seconds at launch; Windows setup matching Forge3D (welcome page, license agreement, all users or current user, upgrade detection); `build/windows-setup.sh` builds it on Linux and the current setup is committed in `installers/`; shortcuts take their icon from `Slate.exe` and the setup refreshes Windows' icon cache.
-- Still to do on a real machine: run the Windows setup and program and fix what the first run shows; check on each system that the file dialogs work and that New and Open prompt before discarding unsaved work.
+- The checks on a real Windows PC are tracked in Step 1 of the plan below.
 
 ### Phase 2: Typing aids (done)
 - Suggestions while typing, built from the script: character names (the other speaker in an exchange first), extensions (V.O., O.S.), scene intros, locations, times of day, transitions. Tab or Enter accepts; Enter on a finished cue, time or transition also moves on.
@@ -51,7 +51,7 @@ Each phase ends with its features covered by tests in the crate that owns them a
 - A copy of the script is kept every five minutes while writing (40 kept); File > Versions restores one, and the restore can be undone.
 - New scripts start from a template: screenplay, TV one-hour, TV half-hour, multicam sitcom, stage play. Page setup switches between US Letter and A4 and between screenplay, multicam and stage-play formats.
 - PDF import (text PDFs; reads Slate's own PDFs back exactly, including speeches split across pages); RTF export.
-- Print opens the PDF in the system's PDF viewer, which prints it.
+- Print opens the Windows print dialog and prints the same pages as PDF export (since 1.4.0).
 - Moved to phase 7, where the features themselves are built: Final Draft round trip of revisions, locked pages, notes and tags.
 - Not covered: scanned (image-only) PDFs, which need text recognition.
 
@@ -97,7 +97,7 @@ Each phase ends with its features covered by tests in the crate that owns them a
 
 ## Plan: what is needed or missing
 
-Written after the 1.2.0 code review (2026-11-25) and updated for 1.3.0. Phases 2 to 8 and the local network half of Phase 9 are built; this is what stands between Slate and dependable daily use. Sizes: small is under a day of work, medium a few days, large a week or more.
+Written after the 1.2.0 code review (2026-11-25) and updated for 1.4.1. Phases 2 to 8 and the local network half of Phase 9 are built; this is what stands between Slate and dependable daily use. Sizes: small is under a day of work, medium a few days, large a week or more.
 
 ### Step 1: Prove it on Windows (needs a Windows PC; nothing else can stand in for it)
 
@@ -105,7 +105,7 @@ Slate is built and tested on Linux. On Windows it has been installed, started an
 
 | Check | What to look for |
 |---|---|
-| Setup | Installs for one user and for everyone; upgrades 1.1.0 in place; shortcuts and `.slate` files open Slate |
+| Setup | Installs for one user and for everyone; shortcuts and `.slate` files open Slate. Upgrading in place already works; see Updates |
 | First run | Splash, Open and Save dialogs, New and Open asking before unsaved work is dropped |
 | Printing (done) | On 1.4.0 (2026-11-28), File > Print opened the Windows print dialog and printed through Microsoft Print to PDF: Courier Prime, the same line breaks, scene numbers, (MORE) and (CONT'D), page numbers and watermark position as the exported PDF |
 | Read aloud | On 1.4.0 reading worked in the Windows default voice, but the voice lists offered nothing else; from 1.4.1 Slate reads the installed voices from the registry instead of PowerShell. Still to see: voices listed in Tools > Characters; each character read in their voice; curly quotes and accents read normally |
