@@ -2,6 +2,12 @@
 
 All notable changes to Slate are recorded here.
 
+## 1.4.2 — 2026-11-29
+
+### Changed
+
+- The splash screen matches the other Playtime Studio apps: the swoosh above "Playtime Studio" is the loading bar, filling from left to right as Slate starts, and the version is centered underneath. The bar and status text along the bottom are gone.
+
 ## 1.4.1 — 2026-11-28
 
 ### Fixed

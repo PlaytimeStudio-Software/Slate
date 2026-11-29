@@ -164,7 +164,8 @@ struct App {
     reader: speech::Reader,
     sprint: Option<(f64, usize, u32)>,
     logo: egui::TextureHandle,
-    splash: Option<(egui::TextureHandle, Option<f64>)>,
+    /// The splash artwork, the strip of it with the swoosh painted out, and when the splash first showed.
+    splash: Option<(egui::TextureHandle, egui::TextureHandle, Option<f64>)>,
     sprint_minutes: u32,
     mode: story::Mode,
     split: bool,
@@ -371,6 +372,8 @@ fn texture(context: &egui::Context, name: &str, png: &[u8]) -> egui::TextureHand
 const SPLASH: Vec2 = Vec2::new(800.0, 500.0);
 const SPLASH_SHORTEST: f64 = 3.0;
 const SPLASH_LONGEST: f64 = 6.0;
+/// Where the swoosh-free strip sits in the 1200 by 750 splash artwork: left, right, top, bottom.
+const SWOOSH: [f32; 4] = [515.0, 945.0, 348.0, 394.0];
 
 fn clock(seconds: f64) -> String {
     let seconds = seconds.max(0.0) as u64;
@@ -432,7 +435,7 @@ impl App {
             reader: speech::Reader::default(),
             sprint: None,
             logo: texture(&context.egui_ctx, "logo", include_bytes!("../assets/logo-256.png")),
-            splash: Some((texture(&context.egui_ctx, "splash", include_bytes!("../assets/splash.png")), None)),
+            splash: Some((texture(&context.egui_ctx, "splash", include_bytes!("../assets/splash.png")), texture(&context.egui_ctx, "splash-swoosh-blank", include_bytes!("../assets/splash-swoosh-blank.png")), None)),
             sprint_minutes: 15,
             mode: story::Mode::Script,
             split: false,
@@ -731,21 +734,34 @@ impl App {
 
     fn splash_screen(&mut self, ui: &mut egui::Ui) {
         let now = ui.input(|input| input.time);
-        let Some((image, started)) = &mut self.splash else { return };
+        let Some((image, blank, started)) = &mut self.splash else { return };
         let started = *started.get_or_insert(now);
         let elapsed = now - started;
         let ready = spelling::Speller::ready("");
         let rect = ui.max_rect();
         let painter = ui.painter();
         painter.image(image.id(), rect, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::Pos2::new(1.0, 1.0)), Color32::WHITE);
-        let bar = egui::Rect::from_min_size(rect.left_bottom() + Vec2::new(rect.width() * 0.445, -54.0), Vec2::new(rect.width() * 0.33, 3.0));
-        painter.rect_filled(bar, 2.0, Color32::from_white_alpha(28));
+        let scale = rect.width() / 1200.0;
+        let at = |x: f32, y: f32| rect.min + Vec2::new(x, y) * scale;
         let progress = ((elapsed / SPLASH_SHORTEST).min(1.0) * if ready { 1.0 } else { 0.85 }) as f32;
-        painter.rect_filled(egui::Rect::from_min_size(bar.min, Vec2::new(bar.width() * progress, bar.height())), 2.0, rgb(0x4fb6ff));
-        let small = egui::FontId::proportional(12.0);
-        let status = if ready { "Ready" } else { "Loading the dictionary..." };
-        painter.text(bar.left_bottom() + Vec2::new(0.0, 10.0), egui::Align2::LEFT_TOP, status, small.clone(), Color32::from_gray(150));
-        painter.text(bar.right_bottom() + Vec2::new(0.0, 10.0), egui::Align2::RIGHT_TOP, format!("Version {}", env!("CARGO_PKG_VERSION")), small, Color32::from_gray(150));
+        // The swoosh is the loading bar: the part not loaded yet is covered by the same artwork with the swoosh painted out, behind a soft edge.
+        let [left, right, top, bottom] = SWOOSH;
+        let cut = (left + 7.0 + (right - left - 7.0) * progress).max(left);
+        let edge = (cut + 14.0).min(right);
+        let mut cover = egui::Mesh::with_texture(blank.id());
+        for (from, to, fade) in [(cut, edge, true), (edge, right, false)] {
+            if to <= from {
+                continue;
+            }
+            let base = cover.vertices.len() as u32;
+            let u = |x: f32| (x - left) / (right - left);
+            for (x, y, v, opaque) in [(from, top, 0.0, !fade), (to, top, 0.0, true), (to, bottom, 1.0, true), (from, bottom, 1.0, !fade)] {
+                cover.vertices.push(egui::epaint::Vertex { pos: at(x, y), uv: egui::Pos2::new(u(x), v), color: if opaque { Color32::WHITE } else { Color32::TRANSPARENT } });
+            }
+            cover.indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+        }
+        painter.add(cover);
+        painter.text(at(709.5, 476.0), egui::Align2::CENTER_CENTER, format!("Version {}", env!("CARGO_PKG_VERSION")), egui::FontId::proportional(24.0 * scale), Color32::from_rgb(165, 170, 178));
         ui.ctx().request_repaint();
         if (elapsed >= SPLASH_SHORTEST && ready) || elapsed >= SPLASH_LONGEST {
             self.splash = None;

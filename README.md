@@ -4,7 +4,7 @@ Slate is Playtime Studio's desktop screenwriting application. It is a native Rus
 
 ## Install
 
-**Download:** the current Windows setup is [`installers/Slate-Setup-1.4.1.exe`](installers/Slate-Setup-1.4.1.exe). On GitHub, open the file and choose **Download raw file**.
+**Download:** the current Windows setup is [`installers/Slate-Setup-1.4.2.exe`](installers/Slate-Setup-1.4.2.exe). On GitHub, open the file and choose **Download raw file**.
 
 To rebuild it, the Windows setup is built on a Linux machine with `build/windows-setup.sh`. It needs Rust with the `x86_64-pc-windows-gnu` target, mingw-w64 and NSIS:
 

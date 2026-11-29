@@ -97,7 +97,7 @@ Each phase ends with its features covered by tests in the crate that owns them a
 
 ## Plan: what is needed or missing
 
-Written after the 1.2.0 code review (2026-11-25) and updated for 1.4.1. Phases 2 to 8 and the local network half of Phase 9 are built; this is what stands between Slate and dependable daily use. Sizes: small is under a day of work, medium a few days, large a week or more.
+Written after the 1.2.0 code review (2026-11-25) and updated for 1.4.2. Phases 2 to 8 and the local network half of Phase 9 are built; this is what stands between Slate and dependable daily use. Sizes: small is under a day of work, medium a few days, large a week or more.
 
 ### Step 1: Prove it on Windows (needs a Windows PC; nothing else can stand in for it)
 
