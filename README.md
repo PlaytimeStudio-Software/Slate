@@ -6,7 +6,7 @@ Slate is Playtime Studio's desktop screenwriting application. It is a native Rus
 
 ### Windows
 
-**Download:** the current Windows setup is [`installers/Slate-Setup-1.5.0.exe`](installers/Slate-Setup-1.5.0.exe). On GitHub, open the file and choose **Download raw file**.
+**Download:** the current Windows setup is [`installers/Slate-Setup-1.5.1.exe`](installers/Slate-Setup-1.5.1.exe). On GitHub, open the file and choose **Download raw file**.
 
 To rebuild it, the Windows setup is built on a Linux machine with `build/windows-setup.sh`. It needs Rust with the `x86_64-pc-windows-gnu` target, mingw-w64 and NSIS:
 
@@ -28,10 +28,10 @@ The setup is not code-signed, so Windows SmartScreen warns on first launch.
 
 ### Linux (Fedora)
 
-**Download:** [`installers/slate-1.5.0-1.x86_64.rpm`](installers/slate-1.5.0-1.x86_64.rpm), then install it:
+**Download:** [`installers/slate-1.5.1-1.x86_64.rpm`](installers/slate-1.5.1-1.x86_64.rpm), then install it:
 
 ```sh
-sudo dnf install ./slate-1.5.0-1.x86_64.rpm
+sudo dnf install ./slate-1.5.1-1.x86_64.rpm
 ```
 
 It puts Slate in `/usr/lib64/slate`, `slate` on the path, and Slate in the app grid, and brings in Speech Dispatcher's `spd-say` for Read aloud. `sudo dnf remove slate` removes it. Settings and the last draft are in `~/.local/share/Slate`.

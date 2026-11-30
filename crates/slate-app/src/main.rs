@@ -791,6 +791,8 @@ impl App {
             let context = ui.ctx();
             context.send_viewport_cmd(egui::ViewportCommand::Decorations(true));
             context.send_viewport_cmd(egui::ViewportCommand::Resizable(true));
+            // On Wayland the fixed-size splash leaves its size behind as the window's maximum, and a minimum larger than that maximum makes the compositor close Slate.
+            context.send_viewport_cmd(egui::ViewportCommand::MaxInnerSize(Vec2::INFINITY));
             context.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(Vec2::new(800.0, 600.0)));
             context.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
             context.send_viewport_cmd(egui::ViewportCommand::OuterPosition(((monitor - size) * 0.5).max(Vec2::ZERO).to_pos2()));

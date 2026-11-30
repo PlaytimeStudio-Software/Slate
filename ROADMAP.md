@@ -124,12 +124,12 @@ The 1.5.0 RPM was built on Linux, installed and removed with Fedora 44's rpm in 
 
 | Check | What to look for |
 |---|---|
-| Install | `sudo dnf install ./slate-1.5.0-1.x86_64.rpm` pulls in what it needs; Slate is in the app grid with its icon, and its window shows the icon in the dash under Wayland |
+| Install | `sudo dnf install ./slate-1.5.1-1.x86_64.rpm` pulls in what it needs; Slate is in the app grid with its icon, opens under Wayland (1.5.0 closed with "Invalid min/max size"; fixed in 1.5.1), and shows its icon in the dash |
 | Files | Double-clicking a `.slate` file opens Slate; `.fdx` and `.fountain` offer Slate under Open With; Open and Save dialogs appear |
 | Read aloud | Voice lists show the base voices and the variants of the desktop's language; Stop stops at once |
 | Print | File > Print opens the pages in the PDF viewer, and they print from there |
 | Chinese and Japanese | Text from the input method shows in the page with the system's CJK font |
-| Updates | With a 1.5.1 feed on Huddle, Install and Restart asks for the password, installs, and Slate opens again on 1.5.1 |
+| Updates | With a 1.5.2 feed on Huddle, Install and Restart asks for the password, installs, and Slate opens again on 1.5.2 |
 | Live session | A Windows PC and the Fedora PC join the same session |
 
 ### Steps 2 to 5: done in 1.3.0

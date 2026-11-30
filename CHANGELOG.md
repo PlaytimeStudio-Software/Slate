@@ -2,6 +2,12 @@
 
 All notable changes to Slate are recorded here.
 
+## 1.5.1 — 2026-11-30
+
+### Fixed
+
+- On Linux under Wayland (Fedora's default desktop), Slate closed with "Invalid min/max size" as the splash screen gave way to the main window. The splash screen's fixed size stayed behind as the window's largest size, smaller than the main window's smallest; it is now cleared first.
+
 ## 1.5.0 — 2026-11-30
 
 ### Added
