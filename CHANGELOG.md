@@ -2,6 +2,18 @@
 
 All notable changes to Slate are recorded here.
 
+## 1.5.0 — 2026-11-30
+
+### Added
+
+- Slate for Linux, packaged as an RPM for Fedora (`installers/slate-1.5.0-1.x86_64.rpm`). It installs with `sudo dnf install ./slate-1.5.0-1.x86_64.rpm`, appears in the app grid, opens `.slate` files and offers itself for `.fdx` and `.fountain`.
+- On Linux, settings, the last draft, versions and the error log are kept in `~/.local/share/Slate`; Read aloud speaks through Speech Dispatcher; File > Print opens the pages in the PDF viewer to print from there; Chinese and Japanese are shown with the fonts fontconfig picks.
+- Linux copies update themselves from Huddle like Windows ones: `latest.json` carries the RPM under `linux`, signed the same way, and Install and Restart asks for the password, installs it with dnf and opens Slate again.
+
+### Changed
+
+- The voice lists say "Default voice" instead of "Windows default".
+
 ## 1.4.2 — 2026-11-29
 
 ### Changed

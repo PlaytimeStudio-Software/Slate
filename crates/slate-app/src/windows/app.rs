@@ -190,7 +190,7 @@ impl App {
             ui.set_width(380.0);
             ui.weak("MODE");
             ui.horizontal(|ui| {
-                for (value, label) in [(Appearance::Light, "Light"), (Appearance::Dark, "Dark"), (Appearance::System, "Match Windows")] {
+                for (value, label) in [(Appearance::Light, "Light"), (Appearance::Dark, "Dark"), (Appearance::System, if cfg!(windows) { "Match Windows" } else { "Match system" })] {
                     ui.selectable_value(&mut settings.appearance, value, label);
                 }
             });
@@ -288,7 +288,9 @@ impl App {
                             if ui.checkbox(&mut watching, "Guests can only watch").changed() {
                                 host.set_view_only(watching);
                             }
-                            ui.weak("Windows may ask whether to let Slate through the firewall the first time; allow it on private networks.");
+                            if cfg!(windows) {
+                                ui.weak("Windows may ask whether to let Slate through the firewall the first time; allow it on private networks.");
+                            }
                         }
                         live::Role::Guest(guest) => {
                             ui.label(format!("You joined the session at {}.", guest.address));
@@ -394,7 +396,8 @@ impl App {
                     ui.add(egui::ProgressBar::new(*fraction).show_percentage());
                 }
                 update::State::Ready(release, _) => {
-                    ui.label(format!("Slate {} is downloaded and checked. Install and Restart closes Slate and runs the setup; your draft is kept.", release.version));
+                    let how = if cfg!(windows) { "closes Slate and runs the setup" } else { "closes Slate, asks for your password to install the update, and opens Slate again" };
+                    ui.label(format!("Slate {} is downloaded and checked. Install and Restart {how}; your draft is kept.", release.version));
                 }
                 update::State::Failed(error) => {
                     ui.colored_label(ui.visuals().error_fg_color, error);

@@ -26,5 +26,5 @@ The length of the script as a timeline, with each beat at the page of its linked
 
 - **View > Focus mode** (Ctrl + Shift + F) shows only the page.
 - **View > Typewriter** keeps the line you are typing in the middle of the window.
-- **Tools > Read aloud** reads the current scene, from the caret, or the whole script with the voices installed in Windows. The **Narrator** reads headings, action, cues and parentheticals; give a character their own voice in **Tools > Characters**, and their dialogue is read in it.
+- **Tools > Read aloud** reads the current scene, from the caret, or the whole script with the voices installed on the computer (Windows speech on Windows, Speech Dispatcher on Linux). The **Narrator** reads headings, action, cues and parentheticals; give a character their own voice in **Tools > Characters**, and their dialogue is read in it.
 - **Tools > Sprint timer** counts the words you write in a set time.

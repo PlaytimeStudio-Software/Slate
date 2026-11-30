@@ -14,6 +14,14 @@ pub const EVERY: f64 = 3.0 * 3600.0;
 const PUBLIC_KEY: &str = "MCowBQYDK2VwAyEA9NtbYeGOK5aM3hfK04iglPLW+/3cGjqqOFvua9lS4zU=";
 const SPKI_PREFIX: [u8; 12] = [0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00];
 
+#[derive(Clone, Copy, PartialEq)]
+enum Platform {
+    Windows,
+    Linux,
+}
+
+const PLATFORM: Platform = if cfg!(windows) { Platform::Windows } else { Platform::Linux };
+
 #[derive(Clone, Default, Deserialize)]
 pub struct Release {
     pub version: String,
@@ -81,10 +89,11 @@ fn signed(release: &Release, public_key: &str) -> bool {
 }
 
 fn check(source: &str) -> Result<Release, String> {
-    check_with(source, PUBLIC_KEY)
+    check_with(source, PUBLIC_KEY, PLATFORM)
 }
 
-fn check_with(source: &str, public_key: &str) -> Result<Release, String> {
+// The Windows release fills the top of latest.json, as it did before there was a Linux one, and the Linux release sits under "linux".
+fn check_with(source: &str, public_key: &str, platform: Platform) -> Result<Release, String> {
     let text = if web(source) {
         if !source.starts_with("https://") {
             return Err("The update address must start with https://, so the update cannot be changed on its way to you.".into());
@@ -96,11 +105,17 @@ fn check_with(source: &str, public_key: &str) -> Result<Release, String> {
         let file = if path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("json")) { path.to_path_buf() } else { path.join("latest.json") };
         fs::read_to_string(&file).map_err(|_| format!("No latest.json in {}", file.parent().unwrap_or(path).display()))?
     };
-    let mut release: Release = serde_json::from_str(&text).map_err(|_| "The update source does not describe an update.".to_string())?;
+    let feed: serde_json::Value = serde_json::from_str(&text).map_err(|_| "The update source does not describe an update.".to_string())?;
+    let entry = match platform {
+        Platform::Windows => &feed,
+        Platform::Linux => feed.get("linux").ok_or("The update source has no Linux version yet.")?,
+    };
+    let mut release = Release::deserialize(entry).map_err(|_| "The update source does not describe an update.".to_string())?;
     release.version = release.version.trim_start_matches(['v', 'V']).to_string();
     release.sha256 = release.sha256.trim_start_matches("sha256:").to_ascii_lowercase();
     let plain_name = !release.file.is_empty() && release.file.chars().all(|character| character.is_alphanumeric() || " ._()+-".contains(character));
-    if !plain_name || !release.file.to_ascii_lowercase().ends_with(".exe") {
+    let installer = if platform == Platform::Windows { ".exe" } else { ".rpm" };
+    if !plain_name || !release.file.to_ascii_lowercase().ends_with(installer) {
         return Err("The update source has no installer to download.".into());
     }
     if release.sha256.len() != 64 || !release.sha256.chars().all(|character| character.is_ascii_hexdigit()) {
@@ -176,6 +191,18 @@ fn download(release: &Release, progress: impl Fn(f32)) -> Result<PathBuf, String
     Ok(destination)
 }
 
+#[cfg(windows)]
+fn run_installer(path: &Path) -> std::io::Result<std::process::Child> {
+    std::process::Command::new(path).spawn()
+}
+
+// Polkit asks for the password, dnf installs the package, and Slate opens again, updated or, if the password was refused, as it was.
+#[cfg(not(windows))]
+fn run_installer(path: &Path) -> std::io::Result<std::process::Child> {
+    let slate = std::env::current_exe()?;
+    std::process::Command::new("sh").args(["-c", r#"pkexec dnf install -y "$1"; exec "$2""#, "sh"]).arg(path).arg(slate).spawn()
+}
+
 impl Updater {
     pub fn state(&self) -> State {
         self.state.lock().expect("the update state lock is never poisoned").clone()
@@ -236,7 +263,7 @@ impl Updater {
     pub fn install(&mut self) -> bool {
         let State::Ready(release, path) = self.state() else { return false };
         let started = match sha256_of(&path) {
-            Ok(sum) if sum == release.sha256 => std::process::Command::new(&path).spawn().map_err(|error| format!("The installer could not be started: {error}")),
+            Ok(sum) if sum == release.sha256 => run_installer(&path).map_err(|error| format!("The installer could not be started: {error}")),
             _ => Err("The downloaded installer changed after it was checked, so it was not run. Download the update again.".to_string()),
         };
         match started {
@@ -261,8 +288,9 @@ mod tests {
     use super::*;
 
     // Made with Node's crypto.sign, as Forge3D's update-feed.cjs signs, from a throwaway key.
-    const TEST_KEY: &str = "MCowBQYDK2VwAyEAn6ftazTjHufjYvVM6gnxWOtAQND05iNOaBWn7o2EA18=";
-    const TEST_SIGNATURE: &str = "NCavbW2sXcQyn90rbaHUXV/EsPoKsRqh3iLux3IsIqxbQ0ODggqFS4j6y9OxquQt/OiK6FIEIEiJF8huwVuyCQ==";
+    const TEST_KEY: &str = "MCowBQYDK2VwAyEAzDoqPex9oCziwtR1uP7g4KAD2e3YaE+7IGnhD2MFv/4=";
+    const TEST_SIGNATURE: &str = "J88zeOYzc+8k5i0D+GHrt73j+E4oBGJaHBD0qtmYropeod24j4IjB4Whh/CNfQWH+jhC8YMLKJv1Xyl0tW1ZDQ==";
+    const TEST_LINUX_SIGNATURE: &str = "FYdMbIZzThIaxxZCaiWzMBbe5P95avjW1c4JKWekXkPga6Ja51hBPKZREerJ0N8Fc+yZg3G8SJjKzmsI2L+5CA==";
 
     fn folder(name: &str) -> PathBuf {
         let folder = std::env::temp_dir().join(format!("slate-feed-{name}-{}", std::process::id()));
@@ -287,18 +315,39 @@ mod tests {
     fn accepts_a_feed_signed_like_forge3d() {
         let folder = folder("signed");
         fs::write(folder.join("latest.json"), feed(&"ab".repeat(32))).unwrap();
-        let release = check_with(&folder.to_string_lossy(), TEST_KEY).unwrap();
+        let release = check_with(&folder.to_string_lossy(), TEST_KEY, Platform::Windows).unwrap();
         assert_eq!((release.version.as_str(), release.notes.as_str()), ("9.9.9", "Fixes"));
         assert_eq!(PathBuf::from(&release.location), folder.join("Slate-Setup-9.9.9.exe"));
         let dotted = folder.with_extension("v2");
         fs::create_dir_all(&dotted).unwrap();
         fs::write(dotted.join("latest.json"), feed(&"ab".repeat(32))).unwrap();
-        assert_eq!(PathBuf::from(check_with(&dotted.to_string_lossy(), TEST_KEY).unwrap().location), dotted.join("Slate-Setup-9.9.9.exe"));
+        assert_eq!(PathBuf::from(check_with(&dotted.to_string_lossy(), TEST_KEY, Platform::Windows).unwrap().location), dotted.join("Slate-Setup-9.9.9.exe"));
         fs::remove_dir_all(&dotted).unwrap();
         let tampered = feed(&"cd".repeat(32));
         fs::write(folder.join("latest.json"), tampered).unwrap();
-        assert_eq!(check_with(&folder.join("latest.json").to_string_lossy(), TEST_KEY).err().unwrap(), "The update is not signed by Playtime Studio, so it was refused.");
+        assert_eq!(check_with(&folder.join("latest.json").to_string_lossy(), TEST_KEY, Platform::Windows).err().unwrap(), "The update is not signed by Playtime Studio, so it was refused.");
         assert!(check(&folder.to_string_lossy()).is_err());
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn linux_reads_its_own_entry_and_windows_ignores_it() {
+        let folder = folder("linux");
+        let source = folder.to_string_lossy().into_owned();
+        let sha256 = "ab".repeat(32);
+        fs::write(folder.join("latest.json"), feed(&sha256)).unwrap();
+        assert_eq!(check_with(&source, TEST_KEY, Platform::Linux).err().unwrap(), "The update source has no Linux version yet.");
+        let linux = format!(r#"{{"version":"9.9.9","file":"slate-9.9.9-1.x86_64.rpm","size":3,"sha256":"{sha256}","signature":"{TEST_LINUX_SIGNATURE}","notes":"Fixes"}}"#);
+        let both = format!(r#"{},"linux":{linux}}}"#, feed(&sha256).trim_end_matches('}'));
+        fs::write(folder.join("latest.json"), &both).unwrap();
+        assert_eq!(PathBuf::from(check_with(&source, TEST_KEY, Platform::Linux).unwrap().location), folder.join("slate-9.9.9-1.x86_64.rpm"));
+        assert_eq!(PathBuf::from(check_with(&source, TEST_KEY, Platform::Windows).unwrap().location), folder.join("Slate-Setup-9.9.9.exe"));
+        let swapped = both.replace(TEST_LINUX_SIGNATURE, TEST_SIGNATURE);
+        fs::write(folder.join("latest.json"), swapped).unwrap();
+        assert_eq!(check_with(&source, TEST_KEY, Platform::Linux).err().unwrap(), "The update is not signed by Playtime Studio, so it was refused.");
+        let exe_for_linux = both.replace("slate-9.9.9-1.x86_64.rpm", "Slate-Setup-9.9.9.exe").replace(TEST_LINUX_SIGNATURE, TEST_SIGNATURE);
+        fs::write(folder.join("latest.json"), exe_for_linux).unwrap();
+        assert_eq!(check_with(&source, TEST_KEY, Platform::Linux).err().unwrap(), "The update source has no installer to download.");
         fs::remove_dir_all(&folder).unwrap();
     }
 
@@ -306,7 +355,7 @@ mod tests {
     fn refuses_a_feed_without_a_checksum() {
         let folder = folder("unsummed");
         fs::write(folder.join("latest.json"), r#"{"version":"9.9.9","file":"Slate-Setup-9.9.9.exe","sha256":"00","signature":""}"#).unwrap();
-        assert_eq!(check(&folder.to_string_lossy()).err().unwrap(), "The update has no checksum, so it was refused.");
+        assert_eq!(check_with(&folder.to_string_lossy(), PUBLIC_KEY, Platform::Windows).err().unwrap(), "The update has no checksum, so it was refused.");
         fs::remove_dir_all(&folder).unwrap();
     }
 

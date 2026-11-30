@@ -336,7 +336,7 @@ fn windows_fonts() -> std::path::PathBuf {
 fn chinese_and_japanese_come_from_the_windows_fonts() {
     let folder = windows_fonts();
     let context = egui::Context::default();
-    context.set_fonts(fonts(&folder));
+    context.set_fonts(fonts(&[folder.join("msyh.ttc")]));
     context.begin_pass(Default::default());
     for family in [FontFamily::Proportional, FontFamily::Monospace, FontFamily::Name("script".into()), FontFamily::Name("script-bold".into())] {
         assert!(context.fonts_mut(|fonts| fonts.has_glyphs(&egui::FontId::new(12.0, family.clone()), "中文かな")), "{family:?}");
@@ -347,7 +347,7 @@ fn chinese_and_japanese_come_from_the_windows_fonts() {
 #[test]
 fn input_method_text_lands_on_the_page_except_for_guests_who_watch() {
     let mut harness = slate();
-    harness.ctx.set_fonts(fonts(&windows_fonts()));
+    harness.ctx.set_fonts(fonts(&[windows_fonts().join("msyh.ttc")]));
     open(&mut harness, vec![Block::new(ACTION, "")]);
     harness.get_by_label("Screenplay pages").focus();
     harness.run_steps(3);

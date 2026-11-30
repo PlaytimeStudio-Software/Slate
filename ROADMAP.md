@@ -13,9 +13,9 @@ The earlier Electron app has been removed. It defined the behavior this roadmap 
 | Engine | Script model, layout table (10 characters and 6 lines per inch, 54 lines per US Letter page), pagination with (MORE)/(CONT'D), automatic (CONT'D), side-by-side dual dialogue | `crates/slate-core` |
 | Formats | Final Draft and Fountain import and export, plain text and PDF export, `.slate` files | `crates/slate-core` |
 | Editing | Pages in Courier Prime, caret and selection across paragraphs, Tab/Enter element flow, Ctrl+1..9, bold/italic/underline per paragraph, grouped undo and redo, clipboard | `crates/slate-app/src/editor.rs`, `view.rs` |
-| Window | Tabbed ribbon, Navigator with scene lengths, project notes, status bar with zoom and fit width, light, dark and Match Windows modes with accent colors, welcome window with recent scripts, title page, Slate Help guides, automatic updates | `crates/slate-app/src/main.rs` |
+| Window | Tabbed ribbon, Navigator with scene lengths, project notes, status bar with zoom and fit width, light, dark and Match Windows (Match system on Linux) modes with accent colors, welcome window with recent scripts, title page, Slate Help guides, automatic updates | `crates/slate-app/src/main.rs` |
 | Files | Native open and save dialogs, last draft reopened at launch | `crates/slate-app/src/files.rs` |
-| Setup | Windows setup with license agreement | `build/installer.nsi` |
+| Setup | Windows setup with license agreement; RPM for Fedora | `build/installer.nsi`, `build/slate.spec` |
 | Together | Live sessions on the local network: host or join with an address and code, co-writers' carets, chat, watch-only guests | `crates/slate-core/src/sync.rs`, `crates/slate-app/src/live.rs` |
 
 ### Known gaps in what exists
@@ -88,7 +88,8 @@ Each phase ends with its features covered by tests in the crate that owns them a
 ### Phase 8: Updates (done)
 - Done: Slate checks a signed `latest.json` on the Huddle server at launch and every three hours, offers Update Now, Later and Skip This Version, checks the download's checksum and runs the setup on Install and Restart. `build/publish-update.cjs` signs and publishes a release.
 - Done on a real machine (2026-11-25 to 2026-11-27): 1.2.0, 1.3.0, 1.3.1 and 1.4.0 published to Huddle from the studio PC, and an installed copy updated itself to 1.3.0, 1.3.1 and then 1.4.0 through Check for updates.
-- Slate is for Windows only; macOS and Linux packages and code signing are not planned.
+- Done in 1.5.0: Linux copies update from the same feed; `latest.json` carries the RPM under `linux` and Install and Restart installs it with `pkexec dnf`.
+- macOS packages and code signing are not planned.
 
 ### Phase 9: Collaboration (large)
 - Live shared sessions with presence and remote cursors, and chat.
@@ -97,7 +98,7 @@ Each phase ends with its features covered by tests in the crate that owns them a
 
 ## Plan: what is needed or missing
 
-Written after the 1.2.0 code review (2026-11-25) and updated for 1.4.2. Phases 2 to 8 and the local network half of Phase 9 are built; this is what stands between Slate and dependable daily use. Sizes: small is under a day of work, medium a few days, large a week or more.
+Written after the 1.2.0 code review (2026-11-25) and updated for 1.5.0. Phases 2 to 8 and the local network half of Phase 9 are built; this is what stands between Slate and dependable daily use. Sizes: small is under a day of work, medium a few days, large a week or more.
 
 ### Step 1: Prove it on Windows (needs a Windows PC; nothing else can stand in for it)
 
@@ -116,6 +117,20 @@ Slate is built and tested on Linux. On Windows it has been installed, started an
 | Error log | Help > Error log folder opens, and `errors.log` records a failed update check |
 
 Whatever this turns up is fixed before anything else in this plan.
+
+### Step 1b: Prove it on Fedora 44 Workstation (needs the Fedora PC)
+
+The 1.5.0 RPM was built on Linux, installed and removed with Fedora 44's rpm in a container, and the release binary started under X11 and kept its draft in `~/.local/share/Slate`. dnf could not reach Fedora's mirrors from there, so these are still to see on the real machine:
+
+| Check | What to look for |
+|---|---|
+| Install | `sudo dnf install ./slate-1.5.0-1.x86_64.rpm` pulls in what it needs; Slate is in the app grid with its icon, and its window shows the icon in the dash under Wayland |
+| Files | Double-clicking a `.slate` file opens Slate; `.fdx` and `.fountain` offer Slate under Open With; Open and Save dialogs appear |
+| Read aloud | Voice lists show the base voices and the variants of the desktop's language; Stop stops at once |
+| Print | File > Print opens the pages in the PDF viewer, and they print from there |
+| Chinese and Japanese | Text from the input method shows in the page with the system's CJK font |
+| Updates | With a 1.5.1 feed on Huddle, Install and Restart asks for the password, installs, and Slate opens again on 1.5.1 |
+| Live session | A Windows PC and the Fedora PC join the same session |
 
 ### Steps 2 to 5: done in 1.3.0
 
@@ -146,7 +161,7 @@ Whatever this turns up is fixed before anything else in this plan.
 
 ### Not planned
 
-- macOS and Linux versions, and code signing: Slate is for Windows, and the setup stays unsigned for now, so SmartScreen warns on first run.
+- A macOS version, other Linux packages (Debian, Flatpak, AppImage) and code signing: Slate is for Windows and Fedora, and the setup and RPM stay unsigned for now, so SmartScreen warns on first run.
 - Internet sharing by tunnel for live sessions: Huddle covers co-writers outside the office.
 
 ## Order and sizing

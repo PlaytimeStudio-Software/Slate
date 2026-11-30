@@ -84,7 +84,7 @@ impl App {
                     }
                     update::State::Ready(..) => {
                         ui.label(RichText::new(format!("Slate {} is ready to install", release.version)).size(15.0).strong());
-                        ui.label("Slate closes, the setup opens, and your draft is kept.");
+                        ui.label(if cfg!(windows) { "Slate closes, the setup opens, and your draft is kept." } else { "Slate closes, asks for your password to install the update, and opens again with your draft." });
                         ui.horizontal(|ui| {
                             install = primary(ui, "Install and Restart").clicked();
                             later = ui.button("Later").clicked();

@@ -18,6 +18,8 @@ Slate reads and writes Final Draft files, including revision marks and revision 
 
 **File > Print** asks for the watermark, header, footer and the other options, then opens the Windows print dialog to choose the printer, the pages and the number of copies, and prints straight to the printer. The pages come out exactly as in a PDF export. To print from a PDF viewer instead, export a PDF.
 
+On Linux, **File > Print** opens the pages in the computer's PDF viewer, whose print dialog chooses the printer, pages and copies.
+
 ## Page setup and title page
 
 - **File > Page setup** chooses US Letter or A4, and the screenplay, multicam or stage play layout.

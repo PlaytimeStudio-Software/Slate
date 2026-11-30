@@ -213,21 +213,42 @@ const SCRIPT_FONTS: [(&str, &[u8]); 4] = [
     ("script-bold-italic", include_bytes!("../assets/CourierPrime-BoldItalic.ttf")),
 ];
 
-fn fonts(system: &std::path::Path) -> FontDefinitions {
+fn fonts(extra: &[PathBuf]) -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     for (name, bytes) in SCRIPT_FONTS {
         fonts.font_data.insert(name.to_string(), Arc::new(FontData::from_static(bytes)));
         fonts.families.insert(FontFamily::Name(name.into()), vec![name.to_string(), "Hack".to_string()]);
     }
-    // The bundled fonts have no Chinese or Japanese, so Windows' own fonts fill in for text typed with an input method.
-    for file in ["msyh.ttc", "YuGothR.ttc"] {
-        let Ok(bytes) = std::fs::read(system.join(file)) else { continue };
-        fonts.font_data.insert(file.to_string(), Arc::new(FontData::from_owned(bytes)));
+    // The bundled fonts have no Chinese or Japanese, so the system's own fonts fill in for text typed with an input method.
+    for path in extra {
+        let Ok(bytes) = std::fs::read(path) else { continue };
+        let name = path.to_string_lossy().into_owned();
+        fonts.font_data.insert(name.clone(), Arc::new(FontData::from_owned(bytes)));
         for family in fonts.families.values_mut() {
-            family.push(file.to_string());
+            family.push(name.clone());
         }
     }
     fonts
+}
+
+#[cfg(windows)]
+fn system_fonts() -> Vec<PathBuf> {
+    let folder = PathBuf::from(std::env::var_os("WINDIR").unwrap_or_default()).join("Fonts");
+    ["msyh.ttc", "YuGothR.ttc"].iter().map(|file| folder.join(file)).collect()
+}
+
+/// The fonts fontconfig picks for Chinese and Japanese.
+#[cfg(not(windows))]
+fn system_fonts() -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = Vec::new();
+    for pattern in [":lang=zh-cn", ":lang=ja"] {
+        let Ok(output) = std::process::Command::new("fc-match").args(["-f", "%{file}", pattern]).output() else { continue };
+        let path = PathBuf::from(String::from_utf8_lossy(&output.stdout).into_owned());
+        if output.status.success() && !path.as_os_str().is_empty() && !paths.contains(&path) {
+            paths.push(path);
+        }
+    }
+    paths
 }
 
 pub const ACCENTS: [(&str, u32, u32); 5] = [("Slate Blue", 0x2f6fde, 0x5b9bff), ("Teal", 0x0d7b7e, 0x3cc4c0), ("Amber", 0xa8650f, 0xf0b44c), ("Rose", 0xc2416b, 0xf07a9c), ("Graphite", 0x4b5563, 0xa3acb7)];
@@ -318,11 +339,11 @@ fn voice_choice(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, v
             None => {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.weak("Reading the Windows voices...");
+                    ui.weak("Reading the installed voices...");
                 });
             }
             Some([]) => {
-                ui.weak("No other voices are installed in Windows.");
+                ui.weak("No other voices are installed.");
             }
             Some(names) => {
                 for name in names {
@@ -400,7 +421,7 @@ fn eighths(count: usize) -> String {
 
 impl App {
     fn new(context: &eframe::CreationContext<'_>, argument: Option<PathBuf>) -> Self {
-        context.egui_ctx.set_fonts(fonts(&std::path::PathBuf::from(std::env::var_os("WINDIR").unwrap_or_default()).join("Fonts")));
+        context.egui_ctx.set_fonts(fonts(&system_fonts()));
         context.egui_ctx.all_styles_mut(|style| {
             style.spacing.button_padding = Vec2::new(9.0, 5.0);
             style.spacing.item_spacing = Vec2::new(6.0, 6.0);

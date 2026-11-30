@@ -7,8 +7,14 @@ use std::path::{Path, PathBuf};
 
 const APP: &str = "Slate";
 
+// Tests run without one, so they never read or overwrite the settings and draft of a copy of Slate in use.
 pub fn data_directory() -> Option<PathBuf> {
-    std::env::var_os("APPDATA").filter(|value| !value.is_empty()).map(|base| PathBuf::from(base).join(APP))
+    if cfg!(test) {
+        return None;
+    }
+    let present = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
+    let base = if cfg!(windows) { present("APPDATA")? } else { present("XDG_DATA_HOME").or_else(|| present("HOME").map(|home| home.join(".local/share")))? };
+    Some(base.join(APP))
 }
 
 fn data_file(name: &str) -> Option<PathBuf> {
@@ -66,7 +72,7 @@ pub enum Appearance {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { appearance: Appearance::System, accent: 0, interface_size: 1.0, navigator: true, notes: true, welcome: true, zoom: 1.0, recent: Vec::new(), parentheses: true, smart_quotes: false, smart_dashes: false, spelling: true, typewriter: false, show_deleted: true, narrator_voice: String::new(), words: Vec::new(), live_name: std::env::var("USERNAME").unwrap_or_default(), live_address: String::new(), update_source: crate::update::DEFAULT_SOURCE.to_string(), update_auto: true, update_skipped: String::new() }
+        Self { appearance: Appearance::System, accent: 0, interface_size: 1.0, navigator: true, notes: true, welcome: true, zoom: 1.0, recent: Vec::new(), parentheses: true, smart_quotes: false, smart_dashes: false, spelling: true, typewriter: false, show_deleted: true, narrator_voice: String::new(), words: Vec::new(), live_name: std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" }).unwrap_or_default(), live_address: String::new(), update_source: crate::update::DEFAULT_SOURCE.to_string(), update_auto: true, update_skipped: String::new() }
     }
 }
 

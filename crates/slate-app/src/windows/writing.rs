@@ -65,7 +65,7 @@ impl App {
             ui.set_width(400.0);
             ui.horizontal(|ui| {
                 ui.label("Narrator");
-                voice_choice(ui, "narrator", &mut narrator, installed, "Windows default");
+                voice_choice(ui, "narrator", &mut narrator, installed, "Default voice");
             });
             ui.weak("The narrator reads headings, action, cues and parentheticals. Give a character their own voice in Tools > Characters.");
             ui.horizontal(|ui| {

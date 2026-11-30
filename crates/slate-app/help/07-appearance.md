@@ -2,7 +2,7 @@
 
 **View > Appearance** changes how Slate looks.
 
-- **Mode:** Light, Dark, or Match Windows, which follows the light or dark setting in Windows.
+- **Mode:** Light, Dark, or Match Windows (Match system on Linux), which follows the computer's light or dark setting.
 - **Interface size:** 90% to 150%, for the ribbon, panels and windows. The zoom slider in the status bar sizes the page itself.
 - **Accent color:** Slate Blue, Teal, Amber, Rose or Graphite. The accent colors buttons, links, the text cursor and selected text.
 

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Slate
+GenericName=Screenwriting
+Comment=Write screenplays on industry-standard pages
+Exec=slate %f
+Icon=slate
+Terminal=false
+Categories=Office;WordProcessor;
+MimeType=application/x-slate;application/x-final-draft;text/x-fountain;
+StartupWMClass=slate

@@ -8,7 +8,7 @@ Write the same script with co-writers at the same time, each on their own comput
 2. Check **Your name**, then press **Start hosting**.
 3. Give your co-writers the **Address** and the eight-digit **Code**. Each has a **Copy** button.
 
-The first time, Windows may ask whether to let Slate through the firewall. Allow it on private networks, or nobody can join.
+The first time, Windows may ask whether to let Slate through the firewall. Allow it on private networks, or nobody can join. On Fedora Workstation the firewall already lets co-writers on the network reach Slate.
 
 Tick **Guests can only watch** for a table read or a review: guests see every change as you make it but cannot type.
 
