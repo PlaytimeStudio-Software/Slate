@@ -153,6 +153,7 @@ struct App {
     filter: String,
     message: Option<(String, f64)>,
     dark_applied: Option<(bool, usize)>,
+    last_title: String,
     search: editor::Search,
     finding: bool,
     find_focus: bool,
@@ -445,6 +446,7 @@ impl App {
             filter: String::new(),
             message: None,
             dark_applied: None,
+            last_title: String::new(),
             search: editor::Search::default(),
             finding: false,
             find_focus: false,
@@ -507,9 +509,13 @@ impl App {
 
     /// Ends this writer's part in the session and brings back the script they had open before joining, unless nobody else is left to hold the session's script.
     fn end_live(&mut self) -> Option<String> {
+        self.end_live_mode(false)
+    }
+
+    fn end_live_mode(&mut self, wait: bool) -> Option<String> {
         let session = self.live.take()?;
         let host = session.is_host();
-        let continues = session.end();
+        let continues = if wait { session.end_sync() } else { session.end() };
         let Some((editor, path, saved)) = self.own_draft.take() else {
             return Some(if !host { "You left the live session." } else if continues { "You left the live session. A guest is hosting it now." } else { "The live session ended." }.into());
         };
@@ -655,7 +661,7 @@ impl App {
         }
         let path = if choose { None } else { self.path.clone() };
         let Some(path) = path.or_else(|| files::pick_save(&self.editor.script.title, "Slate script", "slate")) else { return };
-        match std::fs::write(&path, self.editor.script.to_json()) {
+        match files::write_atomic(&path, self.editor.script.to_json()) {
             Ok(()) => {
                 self.settings.remember(&path);
                 self.path = Some(path);
@@ -668,7 +674,7 @@ impl App {
 
     fn export(&mut self, ui: &egui::Ui, label: &str, extension: &str) {
         let Some(path) = files::pick_save(&self.editor.script.title, label, extension) else { return };
-        match std::fs::write(&path, files::export(&self.editor.script, extension)) {
+        match files::write_atomic(&path, files::export(&self.editor.script, extension)) {
             Ok(()) => self.say(ui, format!("Exported {}", path.display())),
             Err(error) => self.say(ui, format!("Could not export: {error}")),
         }
@@ -699,13 +705,13 @@ impl App {
         if pressed(ctrl, Key::O) {
             self.start(ui, Pending::Open(None));
         }
+        if !self.pages.has_focus(ui) {
+            return;
+        }
         if pressed(shifted, Key::Z) || pressed(ctrl, Key::Y) {
             self.editor.redo();
         } else if pressed(ctrl, Key::Z) {
             self.editor.undo();
-        }
-        if !self.pages.has_focus(ui) {
-            return;
         }
         if pressed(shifted, Key::F) {
             self.focus = !self.focus;
@@ -857,7 +863,10 @@ impl eframe::App for App {
         }
         let before = self.settings.clone();
         let title = format!("{}{} — Slate", self.editor.script.title, if self.dirty() { " •" } else { "" });
-        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(title));
+        if title != self.last_title {
+            self.last_title = title.clone();
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(title));
+        }
         if self.modal == Modal::None {
             self.shortcuts(ui);
         } else if ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
@@ -939,7 +948,7 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        self.end_live();
+        self.end_live_mode(true);
         self.keep_version(f64::MAX, true);
         self.saver.finish(Session { script: self.editor.script.clone(), path: self.path.clone(), dirty: self.dirty() });
         self.settings.save();

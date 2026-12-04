@@ -67,7 +67,7 @@ impl App {
         }
         if let Some((name, text)) = export {
             if let Some(path) = files::pick_save(&format!("{} {name} report", self.editor.script.title), "Spreadsheet", "csv") {
-                match std::fs::write(&path, text) {
+                match files::write_atomic(&path, text) {
                     Ok(()) => self.say(ui, format!("Exported {}", path.display())),
                     Err(error) => self.say(ui, format!("Could not export: {error}")),
                 }
@@ -123,7 +123,7 @@ impl App {
                     Err(error) => self.say(ui, format!("Could not print: {error}")),
                 }
             } else if let Some(path) = files::pick_save(&self.editor.script.title, "PDF", "pdf") {
-                match std::fs::write(&path, slate_core::pdf::export_with(&self.editor.script, &self.pdf)) {
+                match files::write_atomic(&path, slate_core::pdf::export_with(&self.editor.script, &self.pdf)) {
                     Ok(()) => self.say(ui, format!("Exported {}", path.display())),
                     Err(error) => self.say(ui, format!("Could not export: {error}")),
                 }

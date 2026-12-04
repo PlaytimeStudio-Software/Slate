@@ -46,6 +46,16 @@ fn word_character(character: char) -> bool {
     character.is_alphanumeric() || character == '\'' || character == '’'
 }
 
+struct UndoStep {
+    changes: Vec<slate_core::sync::Change>,
+    caret: Pos,
+}
+
+enum OpenEdit {
+    Block { block: Block, caret: Pos },
+    Script { script: Script, caret: Pos },
+}
+
 pub struct Editor {
     pub script: Script,
     pub caret: Pos,
@@ -58,8 +68,9 @@ pub struct Editor {
     pub parentheses: bool,
     pending: Option<Style>,
     baseline: Option<(u64, Vec<Block>)>,
-    undo: Vec<(Script, Pos)>,
-    redo: Vec<(Script, Pos)>,
+    undo: Vec<UndoStep>,
+    redo: Vec<UndoStep>,
+    open_edit: Option<OpenEdit>,
     run: Option<Run>,
 }
 
@@ -115,7 +126,7 @@ impl Editor {
         script.ensure_ids();
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let serial = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Self { script, caret: Pos::default(), anchor: None, revision: 0, serial, smart_quotes: false, smart_dashes: false, parentheses: true, pending: None, baseline: None, undo: Vec::new(), redo: Vec::new(), run: None }
+        Self { script, caret: Pos::default(), anchor: None, revision: 0, serial, smart_quotes: false, smart_dashes: false, parentheses: true, pending: None, baseline: None, undo: Vec::new(), redo: Vec::new(), open_edit: None, run: None }
     }
 
     pub fn block(&self) -> &Block {
@@ -131,12 +142,48 @@ impl Editor {
         block.text.trim().is_empty() || (block.kind == PARENTHETICAL && block.text == "()")
     }
 
-    fn checkpoint(&mut self, run: Option<Run>) {
-        if run.is_none() || run != self.run {
-            self.undo.push((self.script.clone(), self.caret));
+    fn commit_open_edit(&mut self) {
+        let Some(open) = self.open_edit.take() else { return };
+        let step = match open {
+            OpenEdit::Block { block: before, caret } => {
+                let current = self.script.blocks.iter().find(|candidate| candidate.id == before.id).cloned();
+                match current {
+                    Some(current) if current != before => Some(UndoStep {
+                        changes: vec![slate_core::sync::Change::Paragraph { block: before, base: Some(current) }],
+                        caret,
+                    }),
+                    _ => None,
+                }
+            }
+            OpenEdit::Script { script: before, caret } => {
+                self.script.ensure_ids();
+                let changes = slate_core::sync::diff(&self.script, &before);
+                (!changes.is_empty()).then_some(UndoStep { changes, caret })
+            }
+        };
+        if let Some(step) = step {
+            self.undo.push(step);
             if self.undo.len() > HISTORY {
                 self.undo.remove(0);
             }
+        }
+    }
+
+    fn checkpoint(&mut self, run: Option<Run>) {
+        if run.is_none() || run != self.run {
+            self.commit_open_edit();
+            self.open_edit = match run {
+                Some(Run::Typing(index) | Run::Erasing(index)) => {
+                    if self.script.blocks[index].id == 0 {
+                        self.script.ensure_ids();
+                    }
+                    Some(OpenEdit::Block { block: self.script.blocks[index].clone(), caret: self.caret })
+                }
+                None => {
+                    self.script.ensure_ids();
+                    Some(OpenEdit::Script { script: self.script.clone(), caret: self.caret })
+                }
+            };
         }
         self.run = run;
         self.redo.clear();
@@ -149,7 +196,7 @@ impl Editor {
     }
 
     pub fn can_undo(&self) -> bool {
-        !self.undo.is_empty()
+        !self.undo.is_empty() || self.open_edit.is_some()
     }
 
     pub fn can_redo(&self) -> bool {
@@ -157,15 +204,46 @@ impl Editor {
     }
 
     fn restore(&mut self, undo: bool) {
-        let (from, to) = if undo { (&mut self.undo, &mut self.redo) } else { (&mut self.redo, &mut self.undo) };
-        if let Some((script, caret)) = from.pop() {
-            self.pending = None;
-            to.push((std::mem::replace(&mut self.script, script), self.caret));
-            self.caret = caret;
-            self.anchor = None;
-            self.run = None;
-            self.revision += 1;
+        if undo {
+            self.commit_open_edit();
         }
+        let step = if undo { self.undo.pop() } else { self.redo.pop() };
+        let Some(step) = step else { return };
+        let previous_caret = self.caret;
+        let inverse = if let [slate_core::sync::Change::Paragraph { block, .. }] = step.changes.as_slice() {
+            let id = block.id;
+            let before = self.script.blocks.iter().find(|candidate| candidate.id == id).cloned();
+            for change in step.changes {
+                slate_core::sync::apply(&mut self.script, change);
+            }
+            let after = self.script.blocks.iter().find(|candidate| candidate.id == id).cloned();
+            match before {
+                Some(before) => vec![slate_core::sync::Change::Paragraph { block: before, base: after }],
+                None => Vec::new(),
+            }
+        } else {
+            self.script.ensure_ids();
+            let before = self.script.clone();
+            for change in step.changes {
+                slate_core::sync::apply(&mut self.script, change);
+            }
+            self.script.ensure_ids();
+            slate_core::sync::diff(&self.script, &before)
+        };
+        if !inverse.is_empty() {
+            let target = if undo { &mut self.redo } else { &mut self.undo };
+            target.push(UndoStep { changes: inverse, caret: previous_caret });
+            if target.len() > HISTORY {
+                target.remove(0);
+            }
+        }
+        let block = step.caret.block.min(self.script.blocks.len().saturating_sub(1));
+        let offset = step.caret.offset.min(self.script.blocks.get(block).map_or(0, Block::len));
+        self.pending = None;
+        self.caret = Pos { block, offset };
+        self.anchor = None;
+        self.run = None;
+        self.revision += 1;
     }
 
     pub fn undo(&mut self) {
@@ -587,21 +665,25 @@ impl Editor {
             self.baseline = None;
             return;
         };
-        let Some((seen, before)) = &self.baseline else {
+        let Some((seen, mut before)) = self.baseline.take() else {
             self.baseline = Some((self.revision, self.script.blocks.clone()));
             return;
         };
-        if *seen == self.revision {
+        if seen == self.revision {
+            self.baseline = Some((seen, before));
             return;
         }
-        let Ok(mark) = u8::try_from(set) else { return };
+        let Ok(mark) = u8::try_from(set) else {
+            self.baseline = Some((seen, before));
+            return;
+        };
         let same = |left: &Block, right: &Block| left.kind == right.kind && left.text == right.text && left.styles == right.styles;
         let after = &self.script.blocks;
         let prefix = before.iter().zip(after).take_while(|(left, right)| same(left, right)).count();
         let suffix = before.iter().rev().zip(after.iter().rev()).take_while(|(left, right)| same(left, right)).count().min(before.len().min(after.len()) - prefix);
         let end = after.len() - suffix;
         let old_end = before.len() - suffix;
-        let olds: Vec<Block> = (prefix..old_end).map(|index| before[index].clone()).collect();
+        let olds: Vec<Block> = before[prefix..old_end].to_vec();
         let unmarked: Vec<Block> = self.script.blocks[prefix..end].to_vec();
         // A paragraph split by Enter shows up as text leaving one paragraph; that text was moved, not deleted.
         let split = end - prefix > olds.len();
@@ -670,7 +752,10 @@ impl Editor {
         if removed || self.script.blocks[prefix..end] != unmarked[..] {
             self.revision += 1;
         }
-        self.baseline = Some((self.revision, self.script.blocks.clone()));
+        let sync_end = if removed && end < self.script.blocks.len() { end + 1 } else { end };
+        let sync_old_end = if removed && old_end < before.len() { old_end + 1 } else { old_end };
+        before.splice(prefix..sync_old_end, self.script.blocks[prefix..sync_end].iter().cloned());
+        self.baseline = Some((self.revision, before));
     }
 
     /// Accepts or rejects the marked change at `at`; the result is not itself marked as a revision.
@@ -703,12 +788,13 @@ impl Editor {
         if changes.is_empty() {
             return;
         }
+        // Finalize any in-progress local edit as an inverse delta before applying remote changes,
+        // so undo/redo entries stay compact and never need to be replayed on every incoming edit.
+        self.commit_open_edit();
+        self.run = None;
         let place = |script: &Script, at: Pos| script.blocks.get(at.block).map(|block| (block.id, block.text.clone(), at.offset, at.block));
         let (caret, anchor) = (place(&self.script, self.caret), self.anchor.and_then(|anchor| place(&self.script, anchor)));
         for change in changes {
-            for (script, _) in self.undo.iter_mut().chain(self.redo.iter_mut()) {
-                slate_core::sync::apply(script, change.clone());
-            }
             slate_core::sync::apply(&mut self.script, change);
         }
         let find = |script: &Script, (id, text, offset, index): (u32, String, usize, usize)| match script.blocks.iter().position(|block| block.id == id) {
@@ -735,6 +821,9 @@ impl Editor {
         self.anchor = self.anchor.map(|anchor| clamp(anchor, &self.script));
         self.undo.clear();
         self.redo.clear();
+        self.open_edit = None;
+        self.run = None;
+        self.baseline = None;
         self.revision += 1;
     }
 

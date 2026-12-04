@@ -129,7 +129,10 @@ impl Reader {
         let failed = if cfg!(windows) { "Windows speech could not be started." } else { "Speech Dispatcher could not be started. Install speech-dispatcher-utils." };
         let mut child = speaker().stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|_| failed.to_string())?;
         if let Some(mut input) = child.stdin.take() {
-            input.write_all(lines(parts).as_bytes()).map_err(|error| error.to_string())?;
+            let payload = lines(parts).into_bytes();
+            std::thread::spawn(move || {
+                let _ = input.write_all(&payload);
+            });
         }
         self.child = Some(child);
         Ok(())

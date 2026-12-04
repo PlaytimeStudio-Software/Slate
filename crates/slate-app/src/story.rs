@@ -272,7 +272,7 @@ impl Story {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.add_enabled(!self.no_export, egui::Button::new("Export cards as PDF")).clicked() {
                     if let Some(path) = crate::files::pick_save(&format!("{} cards", editor.script.title), "PDF", "pdf") {
-                        self.message = Some(match std::fs::write(&path, slate_core::pdf::cards(&editor.script)) {
+                        self.message = Some(match crate::files::write_atomic(&path, slate_core::pdf::cards(&editor.script)) {
                             Ok(()) => format!("Exported {}", path.display()),
                             Err(error) => format!("Could not export: {error}"),
                         });

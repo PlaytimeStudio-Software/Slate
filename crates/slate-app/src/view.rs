@@ -249,6 +249,10 @@ pub struct PageView {
     popup: Option<Popup>,
     preedit: String,
     speller: Speller,
+    known_cache: Vec<String>,
+    known_key: Option<(u64, u64, usize)>,
+    spell_cache: std::collections::HashMap<usize, Vec<(usize, usize)>>,
+    spell_key: Option<(u64, u64, usize, bool, String)>,
     context: Option<(Pos, Pos, String)>,
     menu_at: Option<Pos>,
     pub spelling: bool,
@@ -280,6 +284,21 @@ struct Popup {
     selected: usize,
     choice: Choice,
     at: Pos,
+}
+
+fn paint_spans(painter: &egui::Painter, at: Pos2, cell: Vec2, count: usize, color: Color32, mut selected: impl FnMut(usize) -> bool) {
+    let mut start: Option<usize> = None;
+    for index in 0..=count {
+        let on = index < count && selected(index);
+        match (start, on) {
+            (None, true) => start = Some(index),
+            (Some(from), false) => {
+                painter.rect_filled(Rect::from_min_size(at + Vec2::new(from as f32 * cell.x, 0.0), Vec2::new((index - from) as f32 * cell.x, cell.y)), 0.0, color);
+                start = None;
+            }
+            _ => {}
+        }
+    }
 }
 
 fn family(style: &Style) -> FontFamily {
@@ -541,9 +560,14 @@ impl PageView {
             }
             let context = self.context.clone();
             let spelling_on = self.spelling;
-            let known: Vec<String> = editor.script.dictionary.iter().chain(&self.words).cloned().collect();
+            let known_key = (editor.serial, editor.revision, self.words.len());
+            if self.known_key != Some(known_key) {
+                self.known_cache.clear();
+                self.known_cache.extend(editor.script.dictionary.iter().chain(&self.words).cloned());
+                self.known_key = Some(known_key);
+            }
             let language = editor.script.options.language.clone();
-            let wrong = context.as_ref().filter(|_| spelling_on).is_some_and(|(_, _, word)| self.speller.wrong(word, &known, &language));
+            let wrong = context.as_ref().filter(|_| spelling_on).is_some_and(|(_, _, word)| self.speller.wrong(word, &self.known_cache, &language));
             response.context_menu(|ui| {
                 if let (true, false, Some((from, to, word))) = (wrong, self.read_only, &context) {
                     let found = Speller::suggestions(word, &language);
@@ -621,7 +645,18 @@ impl PageView {
             }
             let language = editor.script.options.language.clone();
             let spell = self.spelling && Speller::ready(&language);
-            for line in &self.layout.lines {
+            let known_key = (editor.serial, editor.revision, self.words.len());
+            if self.known_key != Some(known_key) {
+                self.known_cache.clear();
+                self.known_cache.extend(editor.script.dictionary.iter().chain(&self.words).cloned());
+                self.known_key = Some(known_key);
+            }
+            let spell_key = (editor.serial, editor.revision, self.words.len(), self.layout.show_deleted, language.clone());
+            if self.spell_key.as_ref() != Some(&spell_key) {
+                self.spell_cache.clear();
+                self.spell_key = Some(spell_key);
+            }
+            for (line_index, line) in self.layout.lines.iter().enumerate() {
                 let at = origin(line.page) + Vec2::new(line.column as f32 * cell.x, line.row as f32 * cell.y);
                 let characters: Vec<char> = line.text.chars().collect();
                 let width = characters.len();
@@ -637,11 +672,10 @@ impl PageView {
                     let first = if block > from.block { 0 } else { from.offset };
                     let last = if block < to.block { usize::MAX } else { to.offset };
                     if (from.block..=to.block).contains(&block) && last >= line.start {
-                        let chosen = |index: usize| line.deleted.get(index).is_some_and(Option::is_none) && line.offsets.get(index).is_some_and(|offset| (first..last).contains(offset));
                         let through = if last == usize::MAX { width + 1 } else { width };
-                        for index in (0..through).filter(|index| *index >= width || chosen(*index)) {
-                            painter.rect_filled(Rect::from_min_size(at + Vec2::new(index as f32 * cell.x, 0.0), cell), 0.0, palette.selection);
-                        }
+                        paint_spans(painter, at, cell, through, palette.selection, |index| {
+                            index >= width || (line.deleted.get(index).is_some_and(Option::is_none) && line.offsets.get(index).is_some_and(|offset| (first..last).contains(offset)))
+                        });
                     }
                 }
                 let mut start = 0;
@@ -669,17 +703,26 @@ impl PageView {
                     start = end;
                 }
                 if let (true, Some(block)) = (spell, block) {
-                    for (from, to) in spelling::words(&line.text) {
-                        if line.deleted[from..to].iter().any(Option::is_some) {
-                            continue;
+                    let speller = &mut self.speller;
+                    let known = &self.known_cache;
+                    let spans = self.spell_cache.entry(line_index).or_insert_with(|| {
+                        let mut bad = Vec::new();
+                        for (from, to) in spelling::words(&line.text) {
+                            if line.deleted[from..to].iter().any(Option::is_some) {
+                                continue;
+                            }
+                            let word: String = block.text.chars().skip(line.offsets[from]).take(to - from).collect();
+                            if word.chars().count() == to - from && speller.wrong(&word, known, &language) {
+                                bad.push((from, to));
+                            }
                         }
-                        let word: String = block.text.chars().skip(line.offsets[from]).take(to - from).collect();
-                        if word.chars().count() == to - from && self.speller.wrong(&word, &known, &language) {
-                            let (left, right) = (at.x + from as f32 * cell.x, at.x + to as f32 * cell.x);
-                            let y = rect.bottom() - 0.5;
-                            let points: Vec<Pos2> = (0..=((right - left) / 2.0) as usize).map(|step| Pos2::new(left + step as f32 * 2.0, y + if step % 2 == 0 { 0.0 } else { 1.6 })).collect();
-                            painter.add(egui::Shape::line(points, Stroke::new(1.0, Color32::from_rgb(0xd0, 0x3a, 0x3a))));
-                        }
+                        bad
+                    });
+                    for &(from, to) in spans.iter() {
+                        let (left, right) = (at.x + from as f32 * cell.x, at.x + to as f32 * cell.x);
+                        let y = rect.bottom() - 0.5;
+                        let points: Vec<Pos2> = (0..=((right - left) / 2.0) as usize).map(|step| Pos2::new(left + step as f32 * 2.0, y + if step % 2 == 0 { 0.0 } else { 1.6 })).collect();
+                        painter.add(egui::Shape::line(points, Stroke::new(1.0, Color32::from_rgb(0xd0, 0x3a, 0x3a))));
                     }
                 }
                 if block.is_some_and(|block| !block.note.is_empty()) && line.start == 0 {
@@ -719,14 +762,19 @@ impl PageView {
                 }
                 for other in &self.others {
                     if let Some((from, to)) = other.anchor.filter(|anchor| *anchor != other.caret).map(|anchor| (anchor.min(other.caret), anchor.max(other.caret))) {
+                        let color = other.color.gamma_multiply(0.25);
                         for line in self.layout.lines.iter().filter(|line| line.block.is_some_and(|block| (from.block..=to.block).contains(&block))) {
+                            let at = origin(line.page) + Vec2::new(line.column as f32 * cell.x, line.row as f32 * cell.y);
+                            let line_rect = Rect::from_min_size(at, Vec2::new(line.offsets.len() as f32 * cell.x, cell.y));
+                            if !ui.is_rect_visible(line_rect.expand(cell.y)) {
+                                continue;
+                            }
                             let block = line.block.unwrap_or_default();
                             let first = if block > from.block { 0 } else { from.offset };
                             let last = if block < to.block { usize::MAX } else { to.offset };
-                            let at = origin(line.page) + Vec2::new(line.column as f32 * cell.x, line.row as f32 * cell.y);
-                            for index in (0..line.offsets.len()).filter(|index| line.deleted[*index].is_none() && (first..last).contains(&line.offsets[*index])) {
-                                painter.rect_filled(Rect::from_min_size(at + Vec2::new(index as f32 * cell.x, 0.0), cell), 0.0, other.color.gamma_multiply(0.25));
-                            }
+                            paint_spans(painter, at, cell, line.offsets.len(), color, |index| {
+                                line.deleted[index].is_none() && (first..last).contains(&line.offsets[index])
+                            });
                         }
                     }
                     let Some((page, row, column)) = self.layout.cell(other.caret) else { continue };

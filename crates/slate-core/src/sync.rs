@@ -4,7 +4,7 @@
 //! differences. The host applies them in the order they arrive (`apply`), merging edits to the same
 //! paragraph, and sends the result to everyone, the sender included, so every copy ends up equal.
 
-use crate::model::{Block, Script, Style};
+use crate::model::{Block, Deletion, Script, Style};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
@@ -15,7 +15,11 @@ pub enum Change {
     /// lets the receiver keep both writers' edits; the host's own messages leave it out.
     Paragraph { block: Block, base: Option<Block> },
     Insert { after: Option<u32>, blocks: Vec<Block> },
-    Remove { ids: Vec<u32> },
+    Remove {
+        ids: Vec<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        replacement: Option<Block>,
+    },
     Order { ids: Vec<u32> },
     /// Everything about the script except its paragraphs: title page, options, revision sets, notes, beats and so on.
     /// `base` is the sender's previous copy, so two writers' changes to different settings are both kept.
@@ -26,8 +30,32 @@ fn meta(script: &Script) -> Script {
     Script { blocks: Vec::new(), ..script.clone() }
 }
 
-fn settings(block: &Block) -> Block {
-    Block { text: String::new(), styles: Vec::new(), ..block.clone() }
+fn shift_offset(at: usize, start: usize, end: usize, added: usize) -> usize {
+    if at <= start {
+        at
+    } else if at >= end {
+        at - (end - start) + added
+    } else {
+        start + added
+    }
+}
+
+fn merge_deletions(base: &[Deletion], ours: &[Deletion], theirs: &[Deletion], length: usize) -> Vec<Deletion> {
+    let mut merged = merge_items(base, ours, theirs, |deletion| (deletion.at, deletion.set, deletion.text.clone()));
+    merged.sort_by_key(|deletion| deletion.at);
+    let mut combined: Vec<Deletion> = Vec::new();
+    for mut deletion in merged {
+        deletion.at = deletion.at.min(length);
+        match combined.last_mut() {
+            Some(last) if last.at == deletion.at && last.set == deletion.set => {
+                if last.text != deletion.text {
+                    last.text.push_str(&deletion.text);
+                }
+            }
+            _ => combined.push(deletion),
+        }
+    }
+    combined
 }
 
 /// What turned `known` into `local`, in the order it has to be applied.
@@ -42,7 +70,7 @@ pub fn diff(known: &Script, local: &Script) -> Vec<Change> {
     let after: HashSet<u32> = local.blocks.iter().map(|block| block.id).collect();
     let removed: Vec<u32> = known.blocks.iter().map(|block| block.id).filter(|id| !after.contains(id)).collect();
     if !removed.is_empty() {
-        changes.push(Change::Remove { ids: removed });
+        changes.push(Change::Remove { ids: removed, replacement: None });
     }
     let mut previous = None;
     let mut run: Option<(Option<u32>, Vec<Block>)> = None;
@@ -86,27 +114,70 @@ fn span(base: &Run, other: &Run) -> (usize, usize, Run) {
 }
 
 /// Combines two writers' versions of a paragraph that both started from `base`. Edits in different
-/// places are both kept; edits to the same characters keep `theirs`. Settings keep whichever side changed them.
+/// places are both kept; edits to the same characters keep `theirs`. Each paragraph setting keeps whichever side changed it.
 pub fn merge(base: &Block, ours: &Block, theirs: &Block) -> Block {
-    let mut result = if settings(theirs) != settings(base) { theirs.clone() } else { Block { text: theirs.text.clone(), styles: theirs.styles.clone(), ..settings(ours) } };
+    let mut result = ours.clone();
+    macro_rules! take_field {
+        ($field:ident) => {
+            if theirs.$field != base.$field {
+                result.$field = theirs.$field.clone();
+            }
+        };
+    }
+    take_field!(kind);
+    take_field!(dual);
+    take_field!(centered);
+    take_field!(page_break);
+    take_field!(scene_number);
+    take_field!(note);
+    take_field!(alternates);
+    take_field!(summary);
+    take_field!(color);
+    take_field!(revision);
+    take_field!(omitted);
+    take_field!(removed);
+
     let (base_run, our_run, their_run) = (units(base), units(ours), units(theirs));
-    let merged = if our_run == base_run {
-        their_run
+    let (merged, deleted) = if our_run == base_run {
+        let deleted = if theirs.deleted != base.deleted { theirs.deleted.clone() } else { ours.deleted.clone() };
+        (their_run, deleted)
     } else if their_run == base_run {
-        our_run
+        let deleted = if ours.deleted != base.deleted { ours.deleted.clone() } else { theirs.deleted.clone() };
+        (our_run, deleted)
     } else {
         let (our_start, our_end, ours_new) = span(&base_run, &our_run);
         let (their_start, their_end, theirs_new) = span(&base_run, &their_run);
         if our_end <= their_start {
-            [&base_run[..our_start], &ours_new[..], &base_run[our_end..their_start], &theirs_new[..], &base_run[their_end..]].concat()
+            let merged = [&base_run[..our_start], &ours_new[..], &base_run[our_end..their_start], &theirs_new[..], &base_run[their_end..]].concat();
+            let their_in_ours = their_start - (our_end - our_start) + ours_new.len();
+            let their_end_in_ours = their_end - (our_end - our_start) + ours_new.len();
+            let base_shifted: Vec<Deletion> = base.deleted.iter().map(|d| {
+                let at = shift_offset(shift_offset(d.at, our_start, our_end, ours_new.len()), their_in_ours, their_end_in_ours, theirs_new.len());
+                Deletion { at, ..d.clone() }
+            }).collect();
+            let ours_shifted: Vec<Deletion> = ours.deleted.iter().map(|d| Deletion { at: shift_offset(d.at, their_in_ours, their_end_in_ours, theirs_new.len()), ..d.clone() }).collect();
+            let theirs_shifted: Vec<Deletion> = theirs.deleted.iter().map(|d| Deletion { at: shift_offset(d.at, our_start, our_end, ours_new.len()), ..d.clone() }).collect();
+            let deleted = merge_deletions(&base_shifted, &ours_shifted, &theirs_shifted, merged.len());
+            (merged, deleted)
         } else if their_end <= our_start {
-            [&base_run[..their_start], &theirs_new[..], &base_run[their_end..our_start], &ours_new[..], &base_run[our_end..]].concat()
+            let merged = [&base_run[..their_start], &theirs_new[..], &base_run[their_end..our_start], &ours_new[..], &base_run[our_end..]].concat();
+            let our_in_theirs = our_start - (their_end - their_start) + theirs_new.len();
+            let our_end_in_theirs = our_end - (their_end - their_start) + theirs_new.len();
+            let base_shifted: Vec<Deletion> = base.deleted.iter().map(|d| {
+                let at = shift_offset(shift_offset(d.at, their_start, their_end, theirs_new.len()), our_in_theirs, our_end_in_theirs, ours_new.len());
+                Deletion { at, ..d.clone() }
+            }).collect();
+            let ours_shifted: Vec<Deletion> = ours.deleted.iter().map(|d| Deletion { at: shift_offset(d.at, their_start, their_end, theirs_new.len()), ..d.clone() }).collect();
+            let theirs_shifted: Vec<Deletion> = theirs.deleted.iter().map(|d| Deletion { at: shift_offset(d.at, our_in_theirs, our_end_in_theirs, ours_new.len()), ..d.clone() }).collect();
+            let deleted = merge_deletions(&base_shifted, &ours_shifted, &theirs_shifted, merged.len());
+            (merged, deleted)
         } else {
-            their_run
+            (their_run, theirs.deleted.clone())
         }
     };
     result.text = merged.iter().map(|(character, _)| character).collect();
     result.styles = merged.into_iter().map(|(_, style)| style).collect();
+    result.deleted = deleted;
     result
 }
 
@@ -166,6 +237,7 @@ pub fn merge_meta(base: &Script, ours: &Script, theirs: &Script) -> Script {
     take!(options.scene_numbers);
     take!(options.scenes_locked);
     take!(options.marking);
+    take!(options.language);
     take!(title_page);
     take!(custom_elements);
     take!(acts);
@@ -271,15 +343,29 @@ pub fn apply(script: &mut Script, change: Change) -> Option<Change> {
             script.blocks.splice(at..at, blocks.iter().cloned());
             Some(Change::Insert { after, blocks })
         }
-        Change::Remove { ids } => {
+        Change::Remove { ids, replacement } => {
             let gone: HashSet<u32> = ids.iter().copied().collect();
             let before = script.blocks.len();
             script.blocks.retain(|block| !gone.contains(&block.id));
-            if script.blocks.is_empty() {
-                script.blocks.push(Block::new(crate::model::SCENE_HEADING, ""));
-                script.ensure_ids();
-            }
-            (script.blocks.len() != before).then_some(Change::Remove { ids })
+            let removed_any = script.blocks.len() != before;
+            let replacement = if script.blocks.is_empty() {
+                let block = match replacement {
+                    Some(mut block) => {
+                        block.normalize();
+                        block
+                    }
+                    None => {
+                        script.blocks.push(Block::new(crate::model::SCENE_HEADING, ""));
+                        script.ensure_ids();
+                        script.blocks.pop().expect("pushed above")
+                    }
+                };
+                script.blocks.push(block.clone());
+                Some(block)
+            } else {
+                None
+            };
+            removed_any.then_some(Change::Remove { ids, replacement })
         }
         Change::Order { ids } => {
             reorder(script, &ids);
@@ -463,6 +549,56 @@ mod tests {
         }
         assert_eq!(ana, host);
         assert_eq!(ben, host);
+    }
+
+    #[test]
+    fn concurrent_language_block_settings_and_deletions_merge_cleanly() {
+        let mut start = script(&[(1, "The beam sweeps the water.")]);
+        start.blocks[0].deleted.push(Deletion { at: 20, text: "old ".into(), set: 0 });
+        let mut host = start.clone();
+        let (mut ana, mut ben) = (start.clone(), start.clone());
+        ana.options.language = "fr".into();
+        ana.blocks[0].note = "Tighten this".into();
+        ana.blocks[0].insert(4, "slow ", Style::default());
+        ana.blocks[0].deleted[0].at = 25;
+        ben.options.scene_numbers = true;
+        ben.blocks[0].centered = true;
+        ben.blocks[0].insert(20, "black ", Style::default());
+        ben.blocks[0].deleted[0].at = 26;
+        let out_ana = host_takes(&mut host, diff(&start, &ana));
+        let out_ben = host_takes(&mut host, diff(&start, &ben));
+        assert_eq!(host.options.language, "fr");
+        assert!(host.options.scene_numbers);
+        assert_eq!(host.blocks[0].note, "Tighten this");
+        assert!(host.blocks[0].centered);
+        assert_eq!(host.blocks[0].text, "The slow beam sweeps the black water.");
+        assert_eq!(host.blocks[0].deleted.len(), 1);
+        assert_eq!(host.blocks[0].deleted[0].at, 31);
+        let (mut ana_known, mut ben_known) = (ana.clone(), ben.clone());
+        for (local, known) in [(&mut ana, &mut ana_known), (&mut ben, &mut ben_known)] {
+            writer_takes(local, known, &out_ana);
+            writer_takes(local, known, &out_ben);
+        }
+        assert_eq!(ana, host);
+        assert_eq!(ben, host);
+    }
+
+    #[test]
+    fn removing_every_paragraph_gives_everyone_the_same_replacement_id() {
+        use crate::model::IdRange;
+        let start = script(&[(1, "Only line.")]);
+        let mut host = start.clone();
+        host.id_range = IdRange(Some((1_000_000, 2_000_000)));
+        let mut guest = start.clone();
+        guest.id_range = IdRange(Some((2_000_000, 3_000_000)));
+        let out = host_takes(&mut host, vec![Change::Remove { ids: vec![1], replacement: None }]);
+        assert_eq!(out.len(), 1);
+        for change in out {
+            apply(&mut guest, change);
+        }
+        assert_eq!(host.blocks.len(), 1);
+        assert_eq!(guest.blocks[0].id, host.blocks[0].id);
+        assert_eq!(guest, host);
     }
 
     #[test]

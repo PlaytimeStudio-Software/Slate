@@ -27,13 +27,29 @@ fn load<T: for<'de> Deserialize<'de>>(name: &str) -> Option<T> {
     serde_json::from_str(&fs::read_to_string(data_file(name)?).ok()?).ok()
 }
 
+/// Writes to a sibling temporary file, flushes it to disk, and renames it over `path` so a crash or power cut mid-write cannot truncate the target file.
+pub fn write_atomic(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut name = path.as_os_str().to_os_string();
+    name.push(format!(".{}.part", std::process::id()));
+    let partial = PathBuf::from(name);
+    let mut file = fs::File::create(&partial)?;
+    if let Err(error) = file.write_all(bytes.as_ref()).and_then(|()| file.sync_all()) {
+        drop(file);
+        let _ = fs::remove_file(&partial);
+        return Err(error);
+    }
+    drop(file);
+    if let Err(error) = fs::rename(&partial, path) {
+        let _ = fs::remove_file(&partial);
+        return Err(error);
+    }
+    Ok(())
+}
+
 fn store<T: Serialize>(name: &str, value: &T) {
     if let (Some(path), Ok(text)) = (data_file(name), serde_json::to_string(value)) {
-        // Written beside the file and then moved over it, so a crash or power cut mid-write can't leave half a file.
-        let partial = path.with_extension("part");
-        if fs::write(&partial, text).is_ok() {
-            let _ = fs::rename(partial, path);
-        }
+        let _ = write_atomic(&path, text);
     }
 }
 

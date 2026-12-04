@@ -320,7 +320,8 @@ impl Host {
     }
 
     /// Ends hosting. Unless guests only watch, the writer who has been in the session longest takes it over; returns whether one does.
-    fn stop(&self) -> bool {
+    /// When `wait` is true (on app exit), waits briefly for active event streams to flush the final message before the process terminates.
+    fn stop(&self, wait: bool) -> bool {
         lock(&self.hub).closed = true;
         // Wakes the accept loop so the port is free before anyone tries to take over.
         let _ = TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], PORT)), Duration::from_secs(2));
@@ -333,10 +334,11 @@ impl Host {
         }
         hub.streams.clear();
         drop(hub);
-        // Each stream sends what is already queued before it closes; waiting for that keeps the last message from being lost when Slate quits.
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while Instant::now() < deadline && lock(&self.hub).peers.iter().any(|peer| peer.streams > 0) {
-            std::thread::sleep(Duration::from_millis(20));
+        if wait {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while Instant::now() < deadline && lock(&self.hub).peers.iter().any(|peer| peer.streams > 0) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
         }
         handed
     }
@@ -633,15 +635,22 @@ fn listen(address: String, peer: String, key: Key, mut last: u64, links: Sender<
     }
 }
 
-fn post(address: String, peer: String, key: Key, outbox: Receiver<Vec<Message>>, links: Sender<Link>, context: egui::Context) {
+fn post(address: String, peer: String, key: Key, outbox: Receiver<Vec<Message>>, links: Sender<Link>, stop: Arc<AtomicBool>, context: egui::Context) {
     let mut number = 0u64;
-    while let Ok(messages) = outbox.recv() {
+    while !stop.load(Ordering::Relaxed) {
+        let Ok(messages) = outbox.recv() else { break };
+        if stop.load(Ordering::Relaxed) {
+            return;
+        }
         let started = Instant::now();
         let mut attempt = 0;
         number += 1;
         // Sealed once, so a retry is the same request and the host takes it only once.
         let body = serde_json::json!({ "peer": peer, "sealed": seal(&key, TO_HOST, serde_json::json!({ "n": number, "messages": messages }).to_string().as_bytes()) });
         loop {
+            if stop.load(Ordering::Relaxed) {
+                return;
+            }
             match call(&address, "POST", "/live/send", &body) {
                 Ok(_) => break,
                 Err(error) if error.contains("no longer in this session") => {
@@ -655,7 +664,14 @@ fn post(address: String, peer: String, key: Key, outbox: Receiver<Vec<Message>>,
                     return;
                 }
                 Err(_) => {
-                    std::thread::sleep(Duration::from_millis(500 * 2u64.pow(attempt.min(4))));
+                    let delay = Duration::from_millis(500 * 2u64.pow(attempt.min(4)));
+                    let until = Instant::now() + delay;
+                    while Instant::now() < until {
+                        if stop.load(Ordering::Relaxed) {
+                            return;
+                        }
+                        std::thread::sleep(Duration::from_millis(100).min(until.saturating_duration_since(Instant::now())));
+                    }
                     attempt += 1;
                 }
             }
@@ -696,6 +712,8 @@ pub struct Session {
     context: egui::Context,
     /// While the session moves to a new host: the name of that host and the answer to joining it.
     moving: Option<(String, Receiver<Result<(Session, Script), String>>)>,
+    /// While this writer retries binding the host port on a background thread during a hand-off.
+    taking_over: Option<Receiver<Result<(Host, Person, u32), String>>>,
 }
 
 fn spot(script: &Script, at: Pos) -> Option<Spot> {
@@ -745,6 +763,7 @@ impl Session {
             presence_at: Instant::now(),
             context: context.clone(),
             moving: None,
+            taking_over: None,
         })
     }
 
@@ -778,8 +797,8 @@ impl Session {
             std::thread::spawn(move || listen(address, peer, key, at, links, stop, stream, context));
         }
         {
-            let (address, peer, context) = (address.clone(), peer.clone(), context.clone());
-            std::thread::spawn(move || post(address, peer, key, outgoing, links, context));
+            let (address, peer, stop, context) = (address.clone(), peer.clone(), stop.clone(), context.clone());
+            std::thread::spawn(move || post(address, peer, key, outgoing, links, stop, context));
         }
         let guest = Guest { address, peer, key, outbox, inbox, stop, stream };
         let session = Self {
@@ -801,6 +820,7 @@ impl Session {
             presence_at: Instant::now(),
             context: context.clone(),
             moving: None,
+            taking_over: None,
         };
         Ok((session, script))
     }
@@ -946,8 +966,10 @@ impl Session {
                     let _ = guest.outbox.send(batch);
                 }
                 // Once the session is moving, the old host's last words, such as the connection closing, no longer matter.
-                let links: Vec<Link> = if self.moving.is_some() { Vec::new() } else { guest.inbox.try_iter().collect() };
+                let links: Vec<Link> = if self.moving.is_some() || self.taking_over.is_some() { Vec::new() } else { guest.inbox.try_iter().collect() };
                 let mut heard = false;
+                let mut received = Vec::new();
+                let mut resync = false;
                 for link in links {
                     match link {
                         Link::Message(Message::Handoff { to, name, address, code }) => {
@@ -955,15 +977,27 @@ impl Session {
                             break;
                         }
                         Link::Message(Message::Change { change, from, seq }) => {
-                            sync::apply(&mut self.confirmed, change);
+                            sync::apply(&mut self.confirmed, change.clone());
                             if from == self.me.id {
                                 self.pending.retain(|(sent, _)| *sent > seq);
+                            }
+                            let needed = if from != self.me.id {
+                                true
+                            } else {
+                                match &change {
+                                    Change::Paragraph { block, .. } => self.known.blocks.iter().find(|known| known.id == block.id) != Some(block),
+                                    _ => true,
+                                }
+                            };
+                            if needed {
+                                received.push(change);
                             }
                             heard = true;
                         }
                         Link::Message(Message::Skipped { from, seq }) => {
                             if from == self.me.id {
                                 self.pending.retain(|(sent, _)| *sent > seq);
+                                resync = true;
                                 heard = true;
                             }
                         }
@@ -971,6 +1005,8 @@ impl Session {
                             self.known = (*script).clone();
                             self.confirmed = (*script).clone();
                             self.pending.clear();
+                            received.clear();
+                            resync = false;
                             heard = false;
                             *editor = Editor::new(*script);
                             ended = Some(Event::Notice("You were away for a while, so Slate loaded the host's script again.".into()));
@@ -981,6 +1017,7 @@ impl Session {
                             // Changes the host refused while guests may only watch will never be confirmed.
                             if !self.can_edit() && !self.pending.is_empty() {
                                 self.pending.clear();
+                                resync = true;
                                 heard = true;
                             }
                         }
@@ -996,12 +1033,21 @@ impl Session {
                 });
                 // What the host will hold once it has this writer's unconfirmed changes too.
                 if heard && handoff.is_none() {
-                    let mut predicted = self.confirmed.clone();
-                    for (_, change) in &self.pending {
-                        sync::apply(&mut predicted, change.clone());
+                    if self.pending.is_empty() && !resync {
+                        if !received.is_empty() {
+                            for change in &received {
+                                sync::apply(&mut self.known, change.clone());
+                            }
+                            editor.apply_remote(received);
+                        }
+                    } else {
+                        let mut predicted = self.confirmed.clone();
+                        for (_, change) in &self.pending {
+                            sync::apply(&mut predicted, change.clone());
+                        }
+                        editor.apply_remote(sync::diff(&editor.script, &predicted));
+                        self.known = editor.script.clone();
                     }
-                    editor.apply_remote(sync::diff(&editor.script, &predicted));
-                    self.known = editor.script.clone();
                 }
             }
         }
@@ -1045,36 +1091,68 @@ impl Session {
         }
         let me = Person { id: "host".into(), name: self.me.name.clone(), color: self.me.color, host: true };
         let base = first_free_range(&editor.script).max(self.ids.0.map_or(0, |(_, end)| end.div_ceil(ID_SPACE) * ID_SPACE));
-        // The old host lets go of the port a moment before saying who takes over; on one computer the two can overlap.
-        let mut started = Host::start(&self.context, me.clone(), base, false, code.clone());
-        for _ in 0..20 {
-            if started.is_ok() {
-                break;
+        // Try binding immediately; if the old host is still releasing the port on the same machine, retry off the UI thread.
+        match Host::start(&self.context, me.clone(), base, false, code.clone()) {
+            Ok(host) => Some(self.become_host(editor, host, me, base)),
+            Err(_) => {
+                let (answer, receiver) = mpsc::channel();
+                let context = self.context.clone();
+                std::thread::spawn(move || {
+                    let mut result = Err(String::new());
+                    for _ in 0..20 {
+                        std::thread::sleep(Duration::from_millis(100));
+                        match Host::start(&context, me.clone(), base, false, code.clone()) {
+                            Ok(host) => {
+                                result = Ok((host, me, base));
+                                break;
+                            }
+                            Err(error) => result = Err(error),
+                        }
+                    }
+                    let _ = answer.send(result);
+                    context.request_repaint();
+                });
+                self.status = Some("The host left. Taking over hosting...".into());
+                self.taking_over = Some(receiver);
+                None
             }
-            std::thread::sleep(Duration::from_millis(100));
-            started = Host::start(&self.context, me.clone(), base, false, code.clone());
         }
-        match started {
-            Ok(host) => {
-                self.role = Role::Host(host);
-                self.people = vec![me.clone()];
-                self.me = me;
-                self.view_only = false;
-                self.presence.clear();
-                self.known = editor.script.clone();
-                self.pending.clear();
-                self.reconnecting = false;
-                self.status = None;
-                self.ids = slate_core::model::IdRange(Some((base, base.saturating_add(ID_SPACE))));
-                self.shared_caret = None;
-                Some(Event::Notice("The host left, so you are hosting the session now. The others are reconnecting to you.".into()))
-            }
-            Err(error) => Some(Event::Ended(format!("The host left, and this computer could not take the session over: {error}"))),
-        }
+    }
+
+    fn become_host(&mut self, editor: &Editor, host: Host, me: Person, base: u32) -> Event {
+        self.role = Role::Host(host);
+        self.people = vec![me.clone()];
+        self.me = me;
+        self.view_only = false;
+        self.presence.clear();
+        self.known = editor.script.clone();
+        self.pending.clear();
+        self.reconnecting = false;
+        self.status = None;
+        self.ids = slate_core::model::IdRange(Some((base, base.saturating_add(ID_SPACE))));
+        self.shared_caret = None;
+        Event::Notice("The host left, so you are hosting the session now. The others are reconnecting to you.".into())
     }
 
     /// Finishes moving to a new host: this writer's unconfirmed changes go to the new host on top of its script.
     fn arrive(&mut self, editor: &mut Editor) -> Option<Event> {
+        if let Some(receiver) = self.taking_over.as_ref() {
+            match receiver.try_recv() {
+                Ok(Ok((host, me, base))) => {
+                    self.taking_over = None;
+                    return Some(self.become_host(editor, host, me, base));
+                }
+                Ok(Err(error)) => {
+                    self.taking_over = None;
+                    return Some(Event::Ended(format!("The host left, and this computer could not take the session over: {error}")));
+                }
+                Err(mpsc::TryRecvError::Empty) => return None,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.taking_over = None;
+                    return Some(Event::Ended("The host left, and taking over hosting stopped unexpectedly.".into()));
+                }
+            }
+        }
         let (name, receiver) = self.moving.as_ref()?;
         let result = match receiver.try_recv() {
             Ok(result) => result,
@@ -1128,10 +1206,19 @@ impl Session {
         }
     }
 
-    /// Leaves the session; returns whether it goes on with someone else hosting.
+    /// Leaves the session without blocking the UI thread; returns whether it goes on with someone else hosting.
     pub fn end(self) -> bool {
+        self.finish(false)
+    }
+
+    /// Leaves the session and waits briefly for active host streams to flush before process exit.
+    pub fn end_sync(self) -> bool {
+        self.finish(true)
+    }
+
+    fn finish(self, wait: bool) -> bool {
         match self.role {
-            Role::Host(host) => host.stop(),
+            Role::Host(host) => host.stop(wait),
             Role::Guest(guest) => {
                 guest.stop.store(true, Ordering::Relaxed);
                 if let Some(stream) = guest.stream.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take() {
